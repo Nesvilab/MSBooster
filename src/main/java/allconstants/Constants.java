@@ -25,7 +25,7 @@ import java.util.HashSet;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class Constants implements ConstantsInterface {
-    public static String versionNumber = "MSBooster v1.11.3";
+    public static String versionNumber = "MSBooster v1.12.0";
 
     //file input
     public static String paramsList = null;

@@ -26,7 +26,10 @@ import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import allconstants.Constants;
@@ -105,17 +108,22 @@ public class FragCastLocalWorkflowTest {
         }
     }
 
-    /** The status the workflow exits with on a library it cannot train on, given these options. */
-    private static int exitStatus(Path dir, String cmdOpts) throws Exception {
+    /**
+     * The status the workflow exits with on a library it cannot train on, given these options and
+     * any further parameter lines.
+     */
+    private static int exitStatus(Path dir, String cmdOpts, String... moreParams) throws Exception {
         File library = dir.resolve("library.tsv").toFile();
         Files.write(library.toPath(), "ModifiedPeptideSequence\tPrecursorCharge\n"
                 .getBytes(StandardCharsets.UTF_8));
         File params = dir.resolve("params.txt").toFile();
-        Files.write(params.toPath(), String.join("\n",
+        List<String> lines = new ArrayList<>(Arrays.asList(
                 "FragCast = " + dir.resolve("no-such-fragcast"),
                 "FragCastModelDir = " + dir,
                 "numThreads = 1",
-                "FragCastFineTuneCmdOpts = " + cmdOpts).getBytes(StandardCharsets.UTF_8));
+                "FragCastFineTuneCmdOpts = " + cmdOpts));
+        lines.addAll(Arrays.asList(moreParams));
+        Files.write(params.toPath(), String.join("\n", lines).getBytes(StandardCharsets.UTF_8));
         try (ExitTrap trap = ExitTrap.install()) {
             return assertThrows(ExitTrap.ExitCalled.class,
                     () -> FragCastLocalWorkflow.fineTuneOnLibrary(params.getPath(), library.getPath(),
@@ -135,6 +143,21 @@ public class FragCastLocalWorkflowTest {
     @Test
     public void withOptionsAFailedTaskExitsOne(@TempDir Path dir) throws Exception {
         assertEquals(1, exitStatus(dir, "--epochs 5"));
+    }
+
+    // The training-library filters are parameters MSBooster reads, not options of the user's: with
+    // them alone the run that trained nothing still exits 0.
+    @Test
+    public void theTrainingFiltersAloneLeaveTheExitCodeAsItWas(@TempDir Path dir) throws Exception {
+        assertEquals(0, exitStatus(dir, "", "FragCastExcludeInSourceFragments = true",
+                "FragCastMinSiteProb = 0.75"));
+    }
+
+    // A threshold FragCast would refuse on every task stops the run before any task starts.
+    @Test
+    public void aThresholdOutsideZeroToOneStopsTheRunBeforeAnyTask(@TempDir Path dir) throws Exception {
+        assertEquals(1, exitStatus(dir, "", "FragCastMinSiteProb = 1.5"));
+        assertFalse(dir.resolve("out").toFile().exists(), "the run went on to make its output directory");
     }
 
     // Options that cannot be split stop the run before any task starts or any output is made.

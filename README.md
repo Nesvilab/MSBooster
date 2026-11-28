@@ -204,6 +204,14 @@ nothing
 MSBooster passes to the library <code>transferlearn.FragCastPredictor</code> builds (see
 <a href="#predicting-a-library-locally">Predicting a library, locally</a>). Rescoring never gets them.
 Empty by default, which passes nothing
+  <li><code>FragCastExcludeInSourceFragments (boolean)</code>: leave the in-source fragments
+(<code>IsInSourceFragment</code> 1 in FragSpecLib's <code>library.parquet</code>) out of each of the
+fine-tunes of <code>transferlearn.FragCastLocalWorkflow</code>, passed to FragCast as
+<code>--exclude-in-source-fragments</code>. False by default
+  <li><code>FragCastMinSiteProb (double)</code>: leave out of each of those fine-tunes every precursor
+with a tagged site localized below this probability (<code>Localization</code> in FragSpecLib's
+<code>library.parquet</code>; a site counts as localized at or above it), passed to FragCast as
+<code>--min-site-prob</code> when above 0. Within [0, 1]; 0 by default, which leaves nothing out
 </ul>
 </details>
 
@@ -279,16 +287,29 @@ that parameter; FragPipe queues the two as the separate steps they are. `--outpu
 the zip is written and `--basename` its stem; `--custom-mods` names modifications outside UniMod, so
 that FragCast resolves them instead of dropping the precursors carrying them.
 
-MSBooster adds no training flags of its own (see the caveats below). FragCast flags of your own go in
+MSBooster adds no hyperparameters of its own (see the caveats below). FragCast flags of your own go in
 `FragCastFineTuneCmdOpts`, for example `FragCastFineTuneCmdOpts = --epochs 20 --patience 5`. They are
-added after every flag MSBooster passes - `--task`, `--train`, `--onnx`, `--save-onnx`, `--threads`
-and `--license` - and FragCast takes the last value of a flag given twice, so a flag named there
+added after every flag MSBooster passes - `--task`, `--train`, `--onnx`, `--save-onnx`, `--threads`,
+`--exclude-in-source-fragments` and `--min-site-prob` when the parameters below ask for them, and
+`--license` - and FragCast takes the last value of a flag given twice, so a flag named there
 overrides MSBooster's. Nothing is checked or filtered. The same options go to each of the three
 tasks, so name only flags all three accept: `--fast`, for one, is refused by `rt` and `im`. Whitespace
 separates arguments, and `"..."` or `'...'` keeps spaces inside one; there is no escape character, so
 a backslash is just a backslash, and a `#` cannot be part of a value because it starts a comment in
 the parameter file. `fragcast --help` lists the flags and their defaults, and each task's command is
 printed in the run log.
+
+A library FragSpecLib wrote as `library.parquet` flags two kinds of precursor whose measured values
+may belong to another peptide: in-source fragments, which elute with their parent peptide, and
+precursors whose modification site PTMProphet did not localize. Setting
+`FragCastExcludeInSourceFragments = true` leaves out the first, and a `FragCastMinSiteProb` above 0
+leaves out every precursor with a tagged site localized below it (a site counts as localized at or
+above it), from each of the three tasks; FragPipe sets both from its FragSpecLib panel when it
+fine-tunes on the run's own library. Both are off by default, and need FragCast 0.5.0 or newer.
+FragCast says how many precursors each left out, and trains on a library without those columns
+unfiltered, with a warning. They are MSBooster's parameters rather than options of your own, so a
+task that fails with them set still costs only that task, and a `FragCastMinSiteProb` outside
+[0, 1] stops the run before any task starts.
 
 Each task prints what it measured. This is the run log, not a verdict on the model:
 

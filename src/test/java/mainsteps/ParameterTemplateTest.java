@@ -125,6 +125,28 @@ public class ParameterTemplateTest {
         }
     }
 
+    // The training-library filters are how a user discovers that a FragSpecLib library's flagged
+    // precursors can be left out. The template leaves both off, so a copy of it trains on every
+    // precursor of the library, as before they existed.
+    @Test
+    public void theTemplateDocumentsTheTrainingLibraryFiltersAndLeavesThemOff() throws Exception {
+        assertEquals("false", templateValue("FragCastExcludeInSourceFragments"));
+        assertEquals("0", templateValue("FragCastMinSiteProb"));
+    }
+
+    /** The value the template gives {@code key}, read the way processParameterList reads it. */
+    private static String templateValue(String key) throws Exception {
+        String value = null;
+        for (String line : Files.readAllLines(TEMPLATE.toPath(), StandardCharsets.UTF_8)) {
+            String[] keyValue = line.split("#", 2)[0].split("=", 2);
+            if (keyValue.length == 2 && keyValue[0].trim().equals(key)) {
+                value = keyValue[1].trim();
+            }
+        }
+        assertNotNull(value, key + " is missing from msbooster_params.txt");
+        return value;
+    }
+
     // Nothing about how the fine-tune is run belongs to MSBooster. Pinning a hyperparameter here
     // would freeze it at whatever was true when this integration was written, and choosing a
     // threshold or a holdout fraction would override a decision FragCast already makes against its

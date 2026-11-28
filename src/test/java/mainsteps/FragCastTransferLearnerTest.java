@@ -44,6 +44,8 @@ import org.junit.jupiter.api.io.TempDir;
 public class FragCastTransferLearnerTest {
     private String cmdOptsBefore;
     private String modelDirBefore;
+    private Boolean excludeIsfBefore;
+    private Double minSiteProbBefore;
 
     @TempDir
     Path tmp;
@@ -52,6 +54,8 @@ public class FragCastTransferLearnerTest {
     public void saveConstants() {
         cmdOptsBefore = Constants.FragCastFineTuneCmdOpts;
         modelDirBefore = Constants.FragCastModelDir;
+        excludeIsfBefore = Constants.FragCastExcludeInSourceFragments;
+        minSiteProbBefore = Constants.FragCastMinSiteProb;
         //named outright, so the starting weights do not depend on where a FragCast happens to sit
         Constants.FragCastModelDir = tmp.resolve("models").toString();
     }
@@ -60,6 +64,8 @@ public class FragCastTransferLearnerTest {
     public void restoreConstants() {
         Constants.FragCastFineTuneCmdOpts = cmdOptsBefore;
         Constants.FragCastModelDir = modelDirBefore;
+        Constants.FragCastExcludeInSourceFragments = excludeIsfBefore;
+        Constants.FragCastMinSiteProb = minSiteProbBefore;
     }
 
     // The bundle is the product; the loose ONNX files are what went into it. Deleting a file the
@@ -194,6 +200,21 @@ public class FragCastTransferLearnerTest {
                 assertEquals(saved("spec").getAbsolutePath(), accepted.forTask("spec"));
             }
         }
+    }
+
+    // The training-library filters are MSBooster's own parameters, not options of the user's, so
+    // with them alone a failed task still costs only that task.
+    @Test
+    public void withOnlyTheTrainingFiltersAFailedTaskCostsOnlyThatTask() throws Exception {
+        Constants.FragCastFineTuneCmdOpts = "";
+        Constants.FragCastExcludeInSourceFragments = true;
+        Constants.FragCastMinSiteProb = 0.75;
+        FakeFragCast fake = new FakeFragCast("im", exitsWith(2));
+        FragCastWeights accepted = fineTuneAll(FragCastWeights.base(), fake);
+
+        assertEquals(List.of(FragCastWeights.TASKS), fake.ran, "a failed task stopped the others");
+        assertEquals("", accepted.forTask("im"));
+        assertEquals(saved("spec").getAbsolutePath(), accepted.forTask("spec"));
     }
 
     // With options, they are the likeliest cause of a failure and every task gets the same ones, so

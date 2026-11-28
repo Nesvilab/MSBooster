@@ -30,7 +30,9 @@ import java.io.File;
  * user's, made per run, and MSBooster still sets no default of its own.
  *
  * <p>What MSBooster still names is what only it knows: which task to run, which library to read,
- * which weights to start from, where to write the result, and how many threads it may use.
+ * which weights to start from, where to write the result, and how many threads it may use. Which
+ * flagged precursors of the library to leave out is MSBooster's parameter too, and goes to every
+ * task alike (see {@link FragCastFineTuneCaller#trainingFilterOpts}).
  *
  * <p>There is no eval library either. FragCast holds out its own {@code --val-frac} slice of
  * {@code --train} and selects the best epoch against it, so supplying a second library would only

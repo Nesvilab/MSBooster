@@ -87,9 +87,10 @@ DiaNN = null                                     # path to the DIA-NN executable
 # selects the best epoch against that - so there is no second library to supply
 # and no holdout fraction to choose.
 #
-# MSBooster adds no training flags of its own: epochs, learning rate, batch
+# MSBooster adds no hyperparameters of its own: epochs, learning rate, batch
 # size, warmup, training depth and seed are FragCast's own, and MSBooster omits
-# those flags so each task trains the way the executable considers right. To
+# those flags so each task trains the way the executable considers right. The
+# two filters below choose which precursors of the library to leave out. To
 # pass FragCast flags of your own, use FragCastFineTuneCmdOpts at the end of
 # this block.
 #
@@ -114,6 +115,18 @@ FragCastSpecOnnx =                               # supersedes FragCast-Fast: the
 # three parameters above was left empty. Anything named above wins over it, and
 # the run says so rather than overriding it quietly.
 FragCastModelZip =
+
+# Precursors of the library every task leaves out, read from the columns
+# FragSpecLib writes to library.parquet. FragCastExcludeInSourceFragments = true
+# passes --exclude-in-source-fragments, which leaves out the in-source fragments
+# (IsInSourceFragment 1): they elute with their parent peptide. A
+# FragCastMinSiteProb above 0 passes --min-site-prob, which leaves out each
+# precursor with a tagged site localized below it (Localization); a site counts
+# as localized at or above it, and it must be within [0, 1]. FragCast trains on
+# a library without those columns unfiltered, and warns. These are not options
+# of your own: a failed task still costs only that task.
+FragCastExcludeInSourceFragments = false
+FragCastMinSiteProb = 0
 
 # FragCast flags of your own, added after every flag MSBooster passes, so one
 # named here wins over MSBooster's value; nothing is checked or filtered.

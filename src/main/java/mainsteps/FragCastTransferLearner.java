@@ -56,7 +56,9 @@ import static utils.Print.printInfo;
  *
  * <p>Which of a library's entries can be trained on at all is FragCast's to decide and to report:
  * it refuses a peptide it cannot represent as written rather than quietly mangling it, and says how
- * many it refused.
+ * many it refused. It also leaves out the in-source fragments and the poorly localized precursors a
+ * FragSpecLib library flags, when {@link Constants#FragCastExcludeInSourceFragments} and
+ * {@link Constants#FragCastMinSiteProb} ask it to, and says how many.
  */
 public class FragCastTransferLearner {
     /** Stem of the one-file model a fine-tune writes, without the {@code .zip}. */

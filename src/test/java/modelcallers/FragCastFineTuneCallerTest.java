@@ -18,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
@@ -210,6 +211,111 @@ public class FragCastFineTuneCallerTest {
         } finally {
             Constants.FragCastLicense = licenseBefore;
             Constants.FragCastFineTuneCmdOpts = optsBefore;
+        }
+    }
+
+    // The two training-library filters are off by default, and each flag is passed only when its
+    // parameter asks for it, to every task alike.
+    @Test
+    public void theTrainingFiltersArePassedOnlyWhenAskedFor() {
+        Boolean excludeBefore = Constants.FragCastExcludeInSourceFragments;
+        Double probBefore = Constants.FragCastMinSiteProb;
+        try {
+            for (String task : FragCastWeights.TASKS) {
+                Constants.FragCastExcludeInSourceFragments = false;
+                Constants.FragCastMinSiteProb = 0.0;
+                List<String> plain = argv(task, "/models/x.onnx");
+                assertFalse(plain.contains("--exclude-in-source-fragments"), task + ": " + plain);
+                assertFalse(plain.contains("--min-site-prob"), task + ": " + plain);
+
+                Constants.FragCastExcludeInSourceFragments = true;
+                assertEquals(List.of("--exclude-in-source-fragments"),
+                        FragCastFineTuneCaller.trainingFilterOpts());
+                Constants.FragCastMinSiteProb = 0.75;
+                assertEquals(List.of("--exclude-in-source-fragments", "--min-site-prob", "0.75"),
+                        FragCastFineTuneCaller.trainingFilterOpts());
+                Constants.FragCastExcludeInSourceFragments = false;
+                assertEquals(List.of("--min-site-prob", "0.75"),
+                        FragCastFineTuneCaller.trainingFilterOpts());
+                List<String> filtered = argv(task, "/models/x.onnx");
+                assertEquals("0.75", filtered.get(filtered.indexOf("--min-site-prob") + 1), task);
+                Constants.FragCastMinSiteProb = 1.0;
+                assertEquals(List.of("--min-site-prob", "1.0"), FragCastFineTuneCaller.trainingFilterOpts());
+            }
+        } finally {
+            Constants.FragCastExcludeInSourceFragments = excludeBefore;
+            Constants.FragCastMinSiteProb = probBefore;
+        }
+    }
+
+    // The filters are MSBooster's parameters, so they go after everything else MSBooster names but
+    // before the license and the user's options: those stay last, and FragCast's last-value-wins
+    // parsing lets a user's --min-site-prob override the parameter's.
+    @Test
+    public void theTrainingFiltersComeBeforeTheLicenseAndTheUsersOptions() {
+        Boolean excludeBefore = Constants.FragCastExcludeInSourceFragments;
+        Double probBefore = Constants.FragCastMinSiteProb;
+        String licenseBefore = Constants.FragCastLicense;
+        String optsBefore = Constants.FragCastFineTuneCmdOpts;
+        try {
+            Constants.FragCastExcludeInSourceFragments = true;
+            Constants.FragCastMinSiteProb = 0.75;
+            Constants.FragCastLicense = "license.dat";
+            Constants.FragCastFineTuneCmdOpts = "--epochs 5 --min-site-prob 0.9";
+            for (String task : FragCastWeights.TASKS) {
+                List<String> command = argv(task, "/models/x.onnx");
+                int threads = command.indexOf("--threads");
+                int exclude = command.indexOf("--exclude-in-source-fragments");
+                int prob = command.indexOf("--min-site-prob");
+                int license = command.indexOf("--license");
+                assertTrue(threads < exclude && exclude < prob && prob < license, task + ": " + command);
+                assertEquals(Arrays.asList("--license", "license.dat", "--epochs", "5",
+                                "--min-site-prob", "0.9"),
+                        command.subList(license, command.size()), task);
+            }
+        } finally {
+            Constants.FragCastExcludeInSourceFragments = excludeBefore;
+            Constants.FragCastMinSiteProb = probBefore;
+            Constants.FragCastLicense = licenseBefore;
+            Constants.FragCastFineTuneCmdOpts = optsBefore;
+        }
+    }
+
+    // A failed task stops the run only when the user's own options may be its cause. The filters
+    // are not the user's options, so with them alone a failed task still costs only that task.
+    @Test
+    public void theTrainingFiltersAreNotTheUsersOptions() {
+        Boolean excludeBefore = Constants.FragCastExcludeInSourceFragments;
+        Double probBefore = Constants.FragCastMinSiteProb;
+        String optsBefore = Constants.FragCastFineTuneCmdOpts;
+        try {
+            Constants.FragCastExcludeInSourceFragments = true;
+            Constants.FragCastMinSiteProb = 0.75;
+            Constants.FragCastFineTuneCmdOpts = "";
+            assertFalse(FragCastFineTuneCaller.hasCmdOpts());
+            assertTrue(FragCastFineTuneCaller.cmdOpts().isEmpty());
+        } finally {
+            Constants.FragCastExcludeInSourceFragments = excludeBefore;
+            Constants.FragCastMinSiteProb = probBefore;
+            Constants.FragCastFineTuneCmdOpts = optsBefore;
+        }
+    }
+
+    // FragCast refuses a threshold outside [0, 1] on every task, so it is refused here, naming the
+    // parameter, before any task runs.
+    @Test
+    public void aThresholdOutsideZeroToOneIsRefused() {
+        Double probBefore = Constants.FragCastMinSiteProb;
+        try {
+            for (Double p : new Double[] {-0.1, 1.5, Double.NaN, null}) {
+                Constants.FragCastMinSiteProb = p;
+                IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                        FragCastFineTuneCaller::trainingFilterOpts, String.valueOf(p));
+                assertTrue(e.getMessage().startsWith("FragCastMinSiteProb must be within [0, 1]"),
+                        e.getMessage());
+            }
+        } finally {
+            Constants.FragCastMinSiteProb = probBefore;
         }
     }
 

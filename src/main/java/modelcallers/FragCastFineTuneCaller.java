@@ -37,10 +37,12 @@ import static utils.Print.printInfo;
  * <p>{@link #buildCommand} is the seam, in the same spirit as
  * {@link FragCastModelCaller#buildCommand}: the whole command-line contract is exercisable without
  * an installed executable. The command it builds is deliberately short: MSBooster names the task,
- * the library, the weights, the thread count and, when {@link Constants#FragCastLicense} is set, the
- * license file of a commercial FragCast, and leaves every hyperparameter - including how much of the
- * library to hold out - to FragCast's own per-task defaults. A user who wants another value passes
- * FragCast's own flag through {@link Constants#FragCastFineTuneCmdOpts}, which goes last.
+ * the library, the weights, the thread count, the precursors of the library to leave out when
+ * {@link Constants#FragCastExcludeInSourceFragments} or {@link Constants#FragCastMinSiteProb} asks
+ * for it ({@link #trainingFilterOpts}) and, when {@link Constants#FragCastLicense} is set, the license
+ * file of a commercial FragCast, and leaves every hyperparameter - including how much of the library
+ * to hold out - to FragCast's own per-task defaults. A user who wants another value passes FragCast's
+ * own flag through {@link Constants#FragCastFineTuneCmdOpts}, which goes last.
  *
  * <p>MSBooster itself never adds five flags, each for a reason FragCast 0.3.0 shows: {@code --fast}
  * is refused by the rt and im tasks, and by the spec task alongside {@code --onnx} (a fast MS2
@@ -55,6 +57,39 @@ import static utils.Print.printInfo;
 public class FragCastFineTuneCaller {
     /** The parameter {@link #cmdOpts} reads, as an error names it. */
     public static final String CMD_OPTS_PARAM = "FragCastFineTuneCmdOpts";
+    /** The threshold parameter {@link #trainingFilterOpts} reads, as an error names it. */
+    public static final String MIN_SITE_PROB_PARAM = "FragCastMinSiteProb";
+
+    /**
+     * The FragCast flags that leave precursors of the training library out of every task:
+     * {@code --exclude-in-source-fragments} when {@link Constants#FragCastExcludeInSourceFragments}
+     * is true, and {@code --min-site-prob <p>} when {@link Constants#FragCastMinSiteProb} is above 0.
+     * With neither, none. FragCast reads the columns FragSpecLib writes to library.parquet, and
+     * trains on a library without them unfiltered, with a warning.
+     *
+     * <p>These come from MSBooster's own parameters, not from the user's options:
+     * {@link #hasCmdOpts} does not count them, so a task that fails with them set costs only that
+     * task.
+     *
+     * @throws IllegalArgumentException when the threshold is not within [0, 1], which FragCast would
+     *                                  refuse on every task
+     */
+    public static List<String> trainingFilterOpts() {
+        List<String> opts = new ArrayList<>();
+        if (Boolean.TRUE.equals(Constants.FragCastExcludeInSourceFragments)) {
+            opts.add("--exclude-in-source-fragments");
+        }
+        Double p = Constants.FragCastMinSiteProb;
+        if (p == null || !(p >= 0 && p <= 1)) {
+            throw new IllegalArgumentException(MIN_SITE_PROB_PARAM + " must be within [0, 1], not " +
+                    p + ".");
+        }
+        if (p > 0) {
+            opts.add("--min-site-prob");
+            opts.add(String.valueOf(p));
+        }
+        return opts;
+    }
 
     /**
      * {@link Constants#FragCastFineTuneCmdOpts} as the arguments it adds to every task, or none when
@@ -73,10 +108,11 @@ public class FragCastFineTuneCaller {
     }
 
     /**
-     * The FragCast command line for one fine-tuning run, then {@code --license} when
-     * {@link Constants#FragCastLicense} names a file (see {@link FragCastProcess#appendLicense}), then
-     * {@link #cmdOpts}. The user's options go after everything MSBooster names, so FragCast, which
-     * takes the last value of a repeated flag, lets them override it.
+     * The FragCast command line for one fine-tuning run, then {@link #trainingFilterOpts}, then
+     * {@code --license} when {@link Constants#FragCastLicense} names a file (see
+     * {@link FragCastProcess#appendLicense}), then {@link #cmdOpts}. The user's options go after
+     * everything MSBooster names, so FragCast, which takes the last value of a repeated flag, lets
+     * them override it.
      */
     static List<String> buildCommand(FragCastFineTuneJob job) {
         List<String> command = new ArrayList<>();
@@ -98,6 +134,7 @@ public class FragCastFineTuneCaller {
         //--val-frac is deliberately absent along with the rest. Without --eval it is what FragCast
         //holds out of --train to select the best epoch against, so pinning it - and pinning it to
         //zero, as this once did to reclaim training rows - would leave nothing to select on
+        command.addAll(trainingFilterOpts());
         FragCastProcess.appendLicense(command);
         command.addAll(cmdOpts());
         return command;

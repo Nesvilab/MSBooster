@@ -108,8 +108,13 @@ public class FragCastPredictorTest {
     }
 
     private List<String[]> convert(File parquet, int minCharge, int maxCharge) throws Exception {
+        return convert(parquet, minCharge, maxCharge, new PrecursorMzRange());
+    }
+
+    private List<String[]> convert(File parquet, int minCharge, int maxCharge, PrecursorMzRange mzRange)
+            throws Exception {
         File out = tmp.resolve("fragcast_in.tsv").toFile();
-        FragCastPredictor.writeFragCastInput(parquet.getAbsolutePath(), out, minCharge, maxCharge);
+        FragCastPredictor.writeFragCastInput(parquet.getAbsolutePath(), out, minCharge, maxCharge, mzRange);
 
         List<String> lines = Files.readAllLines(out.toPath(), StandardCharsets.UTF_8);
         assertEquals("peptide\tcharge\tproteins\tis_decoy", lines.get(0),
@@ -169,6 +174,56 @@ public class FragCastPredictorTest {
     public void skipsEmptyRowsWithoutFailing() throws Exception {
         List<String[]> rows = convert(peptideList("PEPTIDEK2", "", "SEQUENCER2"), 2, 3);
         assertEquals(2, rows.size());
+    }
+
+    /** A range made of the flags as a command line gives them. */
+    private static PrecursorMzRange mzRange(String min, String max) {
+        PrecursorMzRange range = new PrecursorMzRange();
+        if (min != null) {
+            range.accept(PrecursorMzRange.MIN_FLAG, min);
+        }
+        if (max != null) {
+            range.accept(PrecursorMzRange.MAX_FLAG, max);
+        }
+        range.check(true);
+        return range;
+    }
+
+    // PEPTIDEK is 927.455 Da: m/z 928.46 at 1+, 464.73 at 2+, 310.16 at 3+ and 232.87 at 4+
+    @Test
+    public void expandsAPeptideOnlyToTheChargesInsideTheMzRange() throws Exception {
+        PrecursorMzRange range = mzRange("300", "1800");
+        List<String[]> rows = convert(peptideList("PEPTIDEK"), 1, 4, range);
+        assertEquals(Arrays.asList("1", "2", "3"), charges(rows), "4+ is at m/z 232.87");
+        assertEquals(3, range.admitted());
+        assertEquals(1, range.outside());
+    }
+
+    @Test
+    public void aPrecursorTheListChargesIsHeldToTheMzRangeToo() throws Exception {
+        List<String[]> rows = convert(peptideList("PEPTIDEK3", "PEPTIDEK2"), 2, 3, mzRange("400", null));
+        assertEquals(Collections.singletonList("2"), charges(rows), "3+ is at m/z 310.16");
+    }
+
+    @Test
+    public void theMzRangeTestsTheModifiedPrecursor() throws Exception {
+        // +79.966 at 2+ moves PEPTIDEK from m/z 464.73 to 504.72
+        List<String[]> rows = convert(peptideList("PEPT[79.9663]IDEK2", "PEPTIDEK2"), 2, 3, mzRange("480", null));
+        assertEquals(1, rows.size());
+        assertTrue(rows.get(0)[0].contains("79.96"), rows.get(0)[0]);
+    }
+
+    @Test
+    public void withoutAnMzRangeEveryChargeIsWritten() throws Exception {
+        assertEquals(Arrays.asList("1", "2", "3", "4"), charges(convert(peptideList("PEPTIDEK"), 1, 4)));
+    }
+
+    private static List<String> charges(List<String[]> rows) {
+        List<String> charges = new ArrayList<>();
+        for (String[] row : rows) {
+            charges.add(row[1]);
+        }
+        return charges;
     }
 
 
@@ -690,11 +745,27 @@ public class FragCastPredictorTest {
     public void fragCastIsHandedTheMetaFileAsGiven() throws Exception {
         MetaFile trypsin = strictTrypsin("C:\\fasta\\human.fasta");
         assertEquals(Arrays.asList("--meta", tmp.resolve("fragcast.meta").toFile().getAbsolutePath()),
-                FragCastPredictor.libraryArgs(trypsin));
+                FragCastPredictor.libraryArgs(trypsin, new PrecursorMzRange()));
 
         MetaFile none = new MetaFile();
         none.read();
-        assertTrue(FragCastPredictor.libraryArgs(none).isEmpty());
+        assertTrue(FragCastPredictor.libraryArgs(none, new PrecursorMzRange()).isEmpty());
+    }
+
+    // The range goes to FragCast too, after the meta file and as the command line gave it, so FragCast's
+    // own m/z of a precursor at the edge cannot put it in the library outside the range.
+    @Test
+    public void fragCastIsHandedTheMzRangeAsGiven() throws Exception {
+        MetaFile none = new MetaFile();
+        none.read();
+        assertEquals(Arrays.asList("--min-precursor-mz", "300", "--max-precursor-mz", "1800.5"),
+                FragCastPredictor.libraryArgs(none, mzRange("300", "1800.5")));
+        assertEquals(Arrays.asList("--max-precursor-mz", "1200"),
+                FragCastPredictor.libraryArgs(none, mzRange(null, "1200")));
+        MetaFile trypsin = strictTrypsin("C:\\fasta\\human.fasta");
+        assertEquals(Arrays.asList("--meta", tmp.resolve("fragcast.meta").toFile().getAbsolutePath(),
+                        "--min-precursor-mz", "300"),
+                FragCastPredictor.libraryArgs(trypsin, mzRange("300", null)));
     }
 
     private static String path(File file) {

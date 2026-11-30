@@ -23,6 +23,7 @@ import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.sql.*;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -407,8 +408,16 @@ public class Helpers {
         }
     }
 
-    static File[] convertPeptideListToApdInput(String inputParquet, String outputParquetBasename, int maxSize){
-        File[] inputFiles = null;
+    /**
+     * The peptide list as the prediction server's input, in files of at most {@code maxSize} peptides
+     * each. Every precursor is named with its charge, so the server expands nothing: a peptide that
+     * names a charge keeps it, and one that does not is written once per charge in
+     * {@code minCharge..maxCharge}. A precursor outside {@code mzRange} is left out, and a file left
+     * with no precursor is not written, since the server cannot take an empty one.
+     */
+    static File[] convertPeptideListToApdInput(String inputParquet, String outputParquetBasename, int maxSize,
+                                               int minCharge, int maxCharge, PrecursorMzRange mzRange) {
+        final List<File> inputFiles = new ArrayList<>();
         try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
              Statement stmt = conn.createStatement()) {
             // Get number of lines for progress reporting and splitting into smaller files
@@ -420,7 +429,6 @@ public class Helpers {
 
             //split into even groups of max size maxSize
             Multithreader mt = new Multithreader(lines, (int) Math.ceil((double) lines / (double) maxSize));
-            inputFiles = new File[mt.indices.length - 1];
 
             // Query input parquet
             rs = stmt.executeQuery("SELECT peptide, proteins, is_decoy FROM read_parquet('" + inputParquet + "')");
@@ -429,17 +437,26 @@ public class Helpers {
             printInfo("Converting peptide list to AlphaPeptDeep parquet");
             for (int i = 0; i < mt.indices.length - 1; i++) {
                 File inputFile = convertPeptideListToApdInput(rs, outputParquetBasename + i,
-                        pr, mt.indices[i + 1] - mt.indices[i]);
-                inputFiles[i] = inputFile;
+                        pr, mt.indices[i + 1] - mt.indices[i], minCharge, maxCharge, mzRange);
+                if (inputFile != null) {
+                    inputFiles.add(inputFile);
+                }
             }
         } catch (SQLException e) {
             throw new RuntimeException(e);
         }
-        return inputFiles;
+        mzRange.report();
+        return inputFiles.toArray(new File[0]);
     }
 
+    /**
+     * One file of {@link #convertPeptideListToApdInput(String, String, int, int, int, PrecursorMzRange)}:
+     * the next {@code numIter} peptides of {@code rs}, or null when none of their precursors is left
+     * to predict.
+     */
     static File convertPeptideListToApdInput(ResultSet rs, String outputParquetBasename,
-                                             ProgressReporter pr, int numIter) {
+                                             ProgressReporter pr, int numIter, int minCharge, int maxCharge,
+                                             PrecursorMzRange mzRange) {
         Path tmpCsv = null;
         String outputParquetPath = outputParquetBasename + ".parquet";
         try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
@@ -455,6 +472,7 @@ public class Helpers {
                 writer.write("sequence,mods,mod_sites,charge,nce,instrument,modified,proteins,is_decoy\n");
 
                 int i = 0;
+                long written = 0;
                 while (rs.next()) {
                     String peptide = rs.getString("peptide");
                     String proteins = rs.getString("proteins");
@@ -468,27 +486,40 @@ public class Helpers {
                     }
 
                     PeptideFormatter pf = new PeptideFormatter(peptide, charge, "apdpred");
-
-                    writer.write(String.join(",",
-                            pf.getStripped(),
-                            pf.getAlphapeptdeepMods(),
-                            pf.getModPositions(),
-                            charge,
-                            String.valueOf(NceConstants.getNCE()),
-                            Constants.instrument,
-                            pf.getLibrarytsv(),
-                            //normalised like every other protein column MSBooster writes: the server
-                            //reads a ';' here as "this peptide is shared" (see ProteinLabels), and a
-                            //null column would otherwise be joined in as the text "null"
-                            ProteinLabels.normalize(proteins),
-                            String.valueOf(isDecoy)
-                    ));
-                    writer.write("\n");
+                    //the charge the list names, or each of the range: the server expands charges
+                    //only for an input that names none, so a list with both would not be expanded
+                    final int lo = charge.isEmpty() ? minCharge : Integer.parseInt(charge);
+                    final int hi = charge.isEmpty() ? maxCharge : lo;
+                    for (int z = lo; z <= hi; z++) {
+                        if (!mzRange.admits(pf.getBase(), z)) {
+                            continue;
+                        }
+                        writer.write(String.join(",",
+                                pf.getStripped(),
+                                pf.getAlphapeptdeepMods(),
+                                pf.getModPositions(),
+                                String.valueOf(z),
+                                String.valueOf(NceConstants.getNCE()),
+                                Constants.instrument,
+                                pf.getLibrarytsv(),
+                                //normalised like every other protein column MSBooster writes: the
+                                //server reads a ';' here as "this peptide is shared" (see
+                                //ProteinLabels), and a null column would otherwise be joined in as the
+                                //text "null"
+                                ProteinLabels.normalize(proteins),
+                                String.valueOf(isDecoy)
+                        ));
+                        writer.write("\n");
+                        written++;
+                    }
                     pr.progress();
                     i += 1;
                     if (i >= numIter) {
                         break;
                     }
+                }
+                if (written == 0) {
+                    return null;
                 }
             }
 

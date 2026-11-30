@@ -33,9 +33,13 @@ public class Predictor {
                 "--url <server url> --model <path/to/model/weights> " +
                 "optional: --peptide-list-to-dict <path/to/csv> --basename <output base name>  --output-dir <output directory> " +
                 "--ms2 <predict ms2> --rt <predict rt> --im <predict ccs> " +
-                "--min-charge <int> max-charge <int> --output-format <'parquet' or 'mgf' or 'librarytsv'> " +
+                "--min-charge <int> max-charge <int> " + PrecursorMzRange.USAGE + " " +
+                "--output-format <'parquet' or 'mgf' or 'librarytsv'> " +
                 "--fasta <fasta> " + MetaFile.USAGE);
         Print.printError("--fasta <fasta>: required for librarytsv output, whose gene names come from it.");
+        Print.printError(PrecursorMzRange.MIN_FLAG + ", " + PrecursorMzRange.MAX_FLAG + ": with " +
+                "--peptide-list-to-predict, predict only the precursors inside this m/z range (both ends " +
+                "included; each optional, no limit by default).");
         Print.printError(MetaFile.FORMAT_USAGE);
         Print.printError("Example: java -cp MSBooster.jar src.main.java.transferlearn.Predictor " +
                 "--paramsList msbooster_params.txt --url http://localhost:8001 --model model.zip " +
@@ -91,6 +95,7 @@ public class Predictor {
         String keepDecoys = "1";
         String decoyTag = "rev_"; //as FragCastPredictor and Constants.decoyPrefix default it
         final MetaFile meta = new MetaFile();
+        final PrecursorMzRange mzRange = new PrecursorMzRange();
 
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
@@ -136,6 +141,15 @@ public class Predictor {
                     break;
                 case "--max-charge":
                     maxCharge = Integer.parseInt(args[i + 1]);
+                    break;
+                case PrecursorMzRange.MIN_FLAG:
+                case PrecursorMzRange.MAX_FLAG:
+                    try {
+                        mzRange.accept(args[i], args[i + 1]);
+                    } catch (IllegalArgumentException e) {
+                        Print.printError(e.getMessage());
+                        errorMessage();
+                    }
                     break;
                 case "--fasta":
                     fasta = args[i + 1];
@@ -183,6 +197,18 @@ public class Predictor {
             Print.printError("At least one of params, url, model, fasta, or apiKey is missing.");
             errorMessage();
         }
+        try {
+            mzRange.check(!peptideList.isEmpty());
+        } catch (IllegalArgumentException e) {
+            Print.printError(e.getMessage());
+            System.exit(1);
+        }
+        //checked here because the peptide list is expanded here, not on the server, which used to check
+        if (!peptideList.isEmpty() && (minCharge < 1 || maxCharge < minCharge)) {
+            Print.printError("--min-charge must be at least 1 and at most --max-charge; they are " +
+                    minCharge + " and " + maxCharge);
+            System.exit(1);
+        }
         //Read now, whatever the output format, so a meta file that cannot be used stops the run
         //before anything is uploaded. The server is told nothing of it: it predicts the peptides it
         //is given, and the pairs are recorded in the library's Parquet footer, which is where FragDIA
@@ -204,13 +230,21 @@ public class Predictor {
             printInfo("A " + outputFormat + " library has no footer: " + MetaFile.FLAG + " is ignored");
         }
 
-        //use precursor charge states from MSFragger results
-        if (peptideList.isEmpty()) {
-            minCharge = 0;
-            maxCharge = 0;
+        //Every precursor is named in the input: the pin path takes the charges of MSFragger's PSMs, and
+        //a peptide list is expanded across minCharge..maxCharge here, so that a precursor outside the
+        //m/z range can be left out. The server is therefore told no range of its own: it expands
+        //charges only when the input names none.
+        File[] inputFiles = PredictUtils.createPredictInputFiles(peptideList, params, keepDecoys, decoyTag,
+                minCharge, maxCharge, mzRange);
+        minCharge = 0;
+        maxCharge = 0;
+        if (inputFiles.length == 0) {
+            Print.printError(mzRange.leftNothing()
+                    ? "No precursor of " + peptideList + " is inside the precursor m/z range " +
+                            mzRange.describe() + ", so there is nothing to predict."
+                    : "No precursor of " + peptideList + " can be predicted.");
+            System.exit(1);
         }
-
-        File[] inputFiles = PredictUtils.createPredictInputFiles(peptideList, params, keepDecoys, decoyTag);
         if (outputDir.isEmpty()) {
             outputDir = inputFiles[0].getParent();
         }

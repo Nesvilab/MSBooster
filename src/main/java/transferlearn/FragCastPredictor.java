@@ -93,9 +93,13 @@ public class FragCastPredictor {
                 "--output-format <parquet|librarytsv> " +
                 "optional: --model <model.zip> --output-dir <dir> --basename <stem> --fasta <fasta> " +
                 "--peptide-list-to-predict <peptides.parquet> --min-charge <int> --max-charge <int> " +
+                PrecursorMzRange.USAGE + " " +
                 "--decoy-prefix <tag> --keep-decoys <0|1> --custom-mods <spec> " +
                 MetaFile.USAGE);
         printError("--fasta <fasta>: required for librarytsv output, whose gene names come from it.");
+        printError(PrecursorMzRange.MIN_FLAG + ", " + PrecursorMzRange.MAX_FLAG + ": with " +
+                "--peptide-list-to-predict, predict only the precursors inside this m/z range (both ends " +
+                "included; each optional, no limit by default).");
         printError(MetaFile.FORMAT_USAGE);
         printError("Example: java -cp MSBooster.jar transferlearn.FragCastPredictor " +
                 "--paramsList msbooster_params.txt --model FragCast-finetuned.zip " +
@@ -130,6 +134,7 @@ public class FragCastPredictor {
         int minCharge = 2;
         int maxCharge = 3;
         final MetaFile meta = new MetaFile();
+        final PrecursorMzRange mzRange = new PrecursorMzRange();
 
         for (int i = 0; i < args.length; i += 2) {
             if (SERVER_FLAGS.contains(args[i])) {
@@ -188,6 +193,15 @@ public class FragCastPredictor {
                 case "--max-charge":
                     maxCharge = Integer.parseInt(args[i + 1]);
                     break;
+                case PrecursorMzRange.MIN_FLAG:
+                case PrecursorMzRange.MAX_FLAG:
+                    try {
+                        mzRange.accept(args[i], args[i + 1]);
+                    } catch (IllegalArgumentException e) {
+                        printError(e.getMessage());
+                        errorMessage();
+                    }
+                    break;
                 case "--custom-mods":
                     //the mod tables are rebuilt, not just written out: getBase below resolves a
                     //peptide's modifications through them, so a custom mod absent from them would
@@ -208,6 +222,12 @@ public class FragCastPredictor {
         if (params.isEmpty()) {
             printError("--paramsList is required.");
             errorMessage();
+        }
+        try {
+            mzRange.check(!peptideList.isEmpty());
+        } catch (IllegalArgumentException e) {
+            printError(e.getMessage());
+            System.exit(1);
         }
         //Read now, so a meta file that cannot be used stops the run before anything is predicted.
         //FragCast writes the footer, but a library toLibrarySchema has to convert gets it from DuckDB
@@ -249,7 +269,12 @@ public class FragCastPredictor {
         //simply be undone: the shipped template carries an empty "FragCastModelZip =" line, and an
         //empty value is a value.
         final File inputFile = createInputFiles(peptideList, params, keepDecoys, model, decoyTag,
-                minCharge, maxCharge, fastRequested);
+                minCharge, maxCharge, mzRange, fastRequested);
+        if (mzRange.leftNothing()) {
+            printError("No precursor of " + peptideList + " is inside the precursor m/z range " +
+                    mzRange.describe() + ", so there is nothing to predict.");
+            System.exit(1);
+        }
         if (outputDir.isEmpty()) {
             outputDir = inputFile.getParent();
         }
@@ -297,7 +322,7 @@ public class FragCastPredictor {
         printInfo("Predicting into " + merged);
         final FragCastProcess.Result result = FragCastModelCaller.predictLibrary(
                 inputFile.getAbsolutePath(), merged.getAbsolutePath(), fast, weights,
-                libraryArgs(meta));
+                libraryArgs(meta, mzRange));
         if (!result.succeeded() || !merged.isFile()) {
             printError("FragCast did not produce a library for " + inputFile +
                     " (exit code " + result.exitCode + ")");
@@ -350,7 +375,7 @@ public class FragCastPredictor {
      */
     private static File createInputFiles(String peptideList, String params, String keepDecoys,
                                            String model, String decoyTag, int minCharge, int maxCharge,
-                                           boolean fast)
+                                           PrecursorMzRange mzRange, boolean fast)
             throws Exception {
         if (peptideList.isEmpty()) {
             MainClass.main(pinPathArgs(params, keepDecoys, model, decoyTag, fast));
@@ -363,7 +388,7 @@ public class FragCastPredictor {
         FragCastModelBundle.applyToConstants();
 
         final File out = new File(Constants.spectraRTPrefix + ".tsv");
-        writeFragCastInput(peptideList, out, minCharge, maxCharge);
+        writeFragCastInput(peptideList, out, minCharge, maxCharge, mzRange);
         return out;
     }
 
@@ -426,15 +451,19 @@ public class FragCastPredictor {
     }
 
     /**
-     * What FragCast's {@code build-library} is told to record in the library's Parquet footer:
-     * {@code --meta} with the path exactly as this command line gave it, which FragCast reads by the
-     * same rules {@link MetaFile} does. Nothing when it was not given, so such a run hands FragCast the
-     * command line it always had. {@code --fasta} is never passed on: the gene names a
-     * {@code librarytsv} library takes from it are read here, and whatever the footer says about the
-     * FASTA comes from the meta file.
+     * What FragCast's {@code build-library} is told besides the prediction itself. First what to
+     * record in the library's Parquet footer: {@code --meta} with the path exactly as this command
+     * line gave it, which FragCast reads by the same rules {@link MetaFile} does. Then the precursor
+     * m/z range, which the input already keeps to, so that FragCast's own m/z of a precursor at the
+     * edge of the range cannot put it in the library outside it. Nothing of either when it was not
+     * given, so such a run hands FragCast the command line it always had. {@code --fasta} is never
+     * passed on: the gene names a {@code librarytsv} library takes from it are read here, and
+     * whatever the footer says about the FASTA comes from the meta file.
      */
-    static List<String> libraryArgs(MetaFile meta) {
-        return meta.builderArgs();
+    static List<String> libraryArgs(MetaFile meta, PrecursorMzRange mzRange) {
+        final List<String> args = new ArrayList<>(meta.builderArgs());
+        args.addAll(mzRange.builderArgs());
+        return args;
     }
 
     /**
@@ -456,9 +485,11 @@ public class FragCastPredictor {
      * ceiling, and splitting would only multiply the number of times the model is loaded.
      *
      * <p>Rows whose peptide already ends in a charge keep it. Rows that do not are expanded across
-     * {@code minCharge..maxCharge}, which is what those flags mean on the server side too.
+     * {@code minCharge..maxCharge}, which is what those flags mean on the server side too. Either way
+     * a precursor outside {@code mzRange} is not written, and the range reports how many it left out.
      */
-    static void writeFragCastInput(String peptideListParquet, File out, int minCharge, int maxCharge)
+    static void writeFragCastInput(String peptideListParquet, File out, int minCharge, int maxCharge,
+                                   PrecursorMzRange mzRange)
             throws SQLException, java.io.IOException {
         FragCastCharges.reset();
         final File parent = out.getAbsoluteFile().getParentFile();
@@ -503,26 +534,30 @@ public class FragCastPredictor {
                     }
                     if (charge.isEmpty()) {
                         for (int z = minCharge; z <= maxCharge; z++) {
-                            writeOne(writer, peptide, String.valueOf(z), proteins, isDecoy);
+                            writeOne(writer, peptide, String.valueOf(z), proteins, isDecoy, mzRange);
                         }
                     } else {
-                        writeOne(writer, peptide, charge, proteins, isDecoy);
+                        writeOne(writer, peptide, charge, proteins, isDecoy, mzRange);
                     }
                     pr.progress();
                 }
             }
         }
         FragCastCharges.reportSkipped("precursors");
+        mzRange.report();
     }
 
     private static void writeOne(BufferedWriter writer, String peptide, String charge, String proteins,
-                                 boolean isDecoy) throws java.io.IOException {
+                                 boolean isDecoy, PrecursorMzRange mzRange) throws java.io.IOException {
         if (!FragCastCharges.canPredict(charge)) {
             return;
         }
         //getBase carries the modifications as delta masses, which is what FragCast resolves against
         //its own UniMod table
         final PeptideFormatter pf = new PeptideFormatter(peptide, charge, "apdpred");
+        if (!mzRange.admits(pf.getBase(), Integer.parseInt(charge.trim()))) {
+            return;
+        }
         //normalised like every other protein column MSBooster writes: a peptide list is as free to
         //terminate its labels with a ';' as MSFragger's pin is, and FragCast reads one either way as
         //"this peptide is shared" (see ProteinLabels)

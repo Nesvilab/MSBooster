@@ -353,7 +353,12 @@ The peptides come from `--peptide-list-to-predict`, or from this run's own pin f
 is absent. `--output-format` takes `parquet` or `librarytsv`; `librarytsv` needs `--fasta`, which is
 where gene names come from - neither backend returns them. `--model` is optional,
 and without it the pretrained weights predict. `--min-charge`/`--max-charge` expand only those
-peptide-list rows that do not already name a charge.
+peptide-list rows that do not already name a charge. `--min-precursor-mz`/`--max-precursor-mz` (each
+optional, no limit by default) leave out every precursor of the peptide list whose m/z is outside the
+range, both ends included, whether its charge is the one the list names or one the charge range
+gives it; a line says how many were left out. They need `--peptide-list-to-predict`: without it the
+precursors are the search's own. Both predictors expand the peptide list into precursors themselves,
+so the prediction server is sent every precursor with its charge.
 
 FragCast flags of your own go in `FragCastLibraryCmdOpts` - `--max-memory` or `--write-chunk-size`
 to bound the memory a large library takes, say, or `--no-im` for data without ion mobility. They are

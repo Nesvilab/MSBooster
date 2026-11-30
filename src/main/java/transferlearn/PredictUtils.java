@@ -29,8 +29,11 @@ public class PredictUtils {
     //--decoy-prefix outranks a decoyPrefix line in the parameter file and lands in
     //Constants.decoyPrefix, which is what sendPredRequest uploads as decoy_tag - the same ordering
     //FragCastPredictor uses for the same reason.
+    //A peptide list is expanded into precursors here, every row named with its charge: the one the
+    //list gives it, or each of minCharge..maxCharge, those outside mzRange left out.
     public static File[] createPredictInputFiles(String peptideList, String params, String keepDecoys,
-                                                 String decoyTag) throws Exception {
+                                                 String decoyTag, int minCharge, int maxCharge,
+                                                 PrecursorMzRange mzRange) throws Exception {
         File[] inputFiles;
         if (peptideList.isEmpty()) { //predict all peptides in pin files
             Constants.spectraModel = "alphapeptdeep";
@@ -57,9 +60,10 @@ public class PredictUtils {
             NceConstants.mzmlNCEs.put("HCD", String.valueOf(NceConstants.NCE));
 
             //adapt peptide list to alphapeptdeep format
-            //max peptides is 500k per file
+            //max peptides is 500k per file, each with all of its charges
             int maxPeptides = 500000;
-            inputFiles = convertPeptideListToApdInput(peptideList, Constants.spectraRTPrefix, maxPeptides);
+            inputFiles = convertPeptideListToApdInput(peptideList, Constants.spectraRTPrefix, maxPeptides,
+                    minCharge, maxCharge, mzRange);
         }
         return inputFiles;
     }

@@ -303,7 +303,9 @@ Each of the three tasks leaves out the decoys. MSBooster passes the parameter fi
 (`rev_` by default) as `--decoy-prefix`, and FragCast leaves out every precursor whose `ProteinId`
 entries, separated by `;`, all start with it, because a decoy's measured values belong to whatever
 target peptide really produced them. FragCast says how many it left out. An empty `decoyPrefix`
-leaves none out. FragPipe writes its own decoy tag there for every fine-tune it runs locally.
+leaves none out. The fine-tune reads no `fragger.params`, so `decoyPrefix` is not filled from
+`fragger` there: set it in the parameter file to the search's decoy tag. FragPipe writes its own
+decoy tag there for every fine-tune it runs locally.
 
 A library FragSpecLib wrote as `library.parquet` flags two kinds of precursor whose measured values
 may belong to another peptide: in-source fragments, which elute with their parent peptide, and

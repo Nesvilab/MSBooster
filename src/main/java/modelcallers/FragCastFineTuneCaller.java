@@ -37,7 +37,7 @@ import static utils.Print.printInfo;
  * <p>{@link #buildCommand} is the seam, in the same spirit as
  * {@link FragCastModelCaller#buildCommand}: the whole command-line contract is exercisable without
  * an installed executable. The command it builds is deliberately short: MSBooster names the task,
- * the library, the weights, the thread count, the decoy tag of the search
+ * the library, the weights, the thread count, the decoy tag MSBooster was given
  * ({@link Constants#decoyPrefix}), by which FragCast leaves the decoys out of training, the
  * precursors of the library to leave out when {@link Constants#FragCastExcludeInSourceFragments} or
  * {@link Constants#FragCastMinSiteProb} asks for it ({@link #trainingFilterOpts}) and, when

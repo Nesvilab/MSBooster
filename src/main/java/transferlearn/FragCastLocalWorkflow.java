@@ -51,8 +51,9 @@ import static utils.Print.printInfo;
  *
  * <p>Every model FragCast exports is used: nothing here withholds one for scoring worse than the
  * model it started from. Every property FragCast can be trained for is trained, and MSBooster sets
- * no hyperparameter of its own; the caller chooses where the result goes, which flagged precursors
- * of the library to leave out ({@link Constants#FragCastExcludeInSourceFragments} and
+ * no hyperparameter of its own; the caller chooses where the result goes, the decoy tag by which
+ * every task leaves the decoys out ({@link Constants#decoyPrefix}), which flagged precursors of the
+ * library to leave out ({@link Constants#FragCastExcludeInSourceFragments} and
  * {@link Constants#FragCastMinSiteProb}) and, through {@link Constants#FragCastFineTuneCmdOpts}, any
  * FragCast flags it wants added to every task. While those flags are set, a task that fails or
  * writes no weights ends the run with exit code 1, since they are its likeliest cause (see

@@ -22,14 +22,16 @@ import java.util.regex.Pattern;
 /**
  * What one FragCast fine-tuning run reported, and whether it left a weights file to predict with.
  *
- * <p>FragCast exits 0 on every one of its degenerate paths - an empty training set, a training set
- * truncated to nothing, a run that never left its learning-rate warmup - and prints a confident
- * "Wrote fine-tuned model" line each time. The exit code alone therefore says nothing, so this
- * class reads the numbers out of the log; {@link #unusableReason} then asks the one question that
- * decides anything, which is whether there is an ONNX file to point {@code --rt-onnx},
- * {@code --im-onnx} or {@code --spec-onnx} at. A fine-tuned model is never refused for being
- * disappointing: how much it helped is FragCast's business and the user's, and every number parsed
- * here is reported rather than judged.
+ * <p>FragCast 0.6.0 tells one degenerate path apart by its exit code: when {@code --train} leaves
+ * fewer than 2 precursors to train on and no {@code --eval} is given, it writes nothing and exits
+ * {@link #EXIT_NO_TRAINING_DATA}, which {@link #noTrainingData} reads as a task to skip. Its other
+ * degenerate paths - an empty training set beside an {@code --eval} the user named, a run that never
+ * left its learning-rate warmup - still exit 0 and print a confident "Wrote fine-tuned model" line.
+ * An exit code of 0 therefore says nothing on its own, so this class reads the numbers out of the
+ * log; {@link #unusableReason} then asks the one question that decides anything, which is whether
+ * there is an ONNX file to point {@code --rt-onnx}, {@code --im-onnx} or {@code --spec-onnx} at. A
+ * fine-tuned model is never refused for being disappointing: how much it helped is FragCast's
+ * business and the user's, and every number parsed here is reported rather than judged.
  *
  * <p>One of those checks is less obvious than the rest:
  *

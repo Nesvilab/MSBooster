@@ -22,13 +22,22 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import allconstants.Constants;
 import allconstants.FragCastWeights;
+import mainsteps.ParameterUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 // Two contracts, neither of which starts a process: the command line FragCast is handed for a
 // fine-tune, and the reading of what it prints back. The log fixtures below are verbatim output
@@ -202,8 +211,8 @@ public class FragCastFineTuneCallerTest {
             for (String task : FragCastWeights.TASKS) {
                 Constants.FragCastFineTuneCmdOpts = "";
                 List<String> empty = argv(task, "/models/x.onnx");
-                assertEquals(Arrays.asList("--threads", "8"),
-                        empty.subList(empty.size() - 2, empty.size()),
+                assertEquals(Arrays.asList("--threads", "8", "--decoy-prefix", Constants.decoyPrefix),
+                        empty.subList(empty.size() - 4, empty.size()),
                         task + " gained arguments from an empty param: " + empty);
                 Constants.FragCastFineTuneCmdOpts = " \t ";
                 assertEquals(empty, argv(task, "/models/x.onnx"), task);
@@ -330,6 +339,96 @@ public class FragCastFineTuneCallerTest {
             assertEquals(plain, argv("spec", "/models/x.onnx"));
         } finally {
             Constants.FragCastLibraryCmdOpts = before;
+        }
+    }
+
+    // FragCast leaves decoys out of every fine-tune, but by its own rev_ unless told otherwise, so a
+    // search with another tag would train on its decoys. Every task is handed the search's tag, once,
+    // after the thread count and before the filters, the license and the user's options; a user's
+    // own --decoy-prefix still comes last and wins. It is MSBooster's, not an option of the user's.
+    @Test
+    public void everyTaskIsHandedTheSearchsDecoyTag() {
+        String decoyBefore = Constants.decoyPrefix;
+        Boolean excludeBefore = Constants.FragCastExcludeInSourceFragments;
+        String licenseBefore = Constants.FragCastLicense;
+        String optsBefore = Constants.FragCastFineTuneCmdOpts;
+        try {
+            Constants.decoyPrefix = "DECOY_";
+            Constants.FragCastExcludeInSourceFragments = true;
+            Constants.FragCastLicense = "license.dat";
+            for (String task : FragCastWeights.TASKS) {
+                Constants.FragCastFineTuneCmdOpts = "";
+                assertFalse(FragCastFineTuneCaller.hasCmdOpts());
+                List<String> command = argv(task, "/models/x.onnx");
+                int decoy = command.indexOf("--decoy-prefix");
+                assertEquals(decoy, command.lastIndexOf("--decoy-prefix"), task + ": " + command);
+                assertEquals("DECOY_", command.get(decoy + 1), task);
+                assertTrue(command.indexOf("--threads") < decoy
+                        && decoy < command.indexOf("--exclude-in-source-fragments")
+                        && decoy < command.indexOf("--license"), task + ": " + command);
+
+                Constants.FragCastFineTuneCmdOpts = "--decoy-prefix XXX_";
+                List<String> overridden = argv(task, "/models/x.onnx");
+                assertEquals(Arrays.asList("--decoy-prefix", "XXX_"),
+                        overridden.subList(overridden.size() - 2, overridden.size()), task);
+            }
+        } finally {
+            Constants.decoyPrefix = decoyBefore;
+            Constants.FragCastExcludeInSourceFragments = excludeBefore;
+            Constants.FragCastLicense = licenseBefore;
+            Constants.FragCastFineTuneCmdOpts = optsBefore;
+        }
+    }
+
+    // An empty tag is named too, as an empty argument: FragCast reads it as "no decoy check", where
+    // leaving the flag out would have it leave out the rev_ entries of a search that names no tag.
+    @Test
+    public void anEmptyDecoyTagIsNamedRatherThanLeftToFragCastsDefault() {
+        String before = Constants.decoyPrefix;
+        try {
+            Constants.decoyPrefix = "";
+            for (String task : FragCastWeights.TASKS) {
+                List<String> command = argv(task, "/models/x.onnx");
+                int decoy = command.indexOf("--decoy-prefix");
+                assertTrue(decoy >= 0, task + " left the decoy tag to FragCast: " + command);
+                assertEquals("", command.get(decoy + 1), task);
+            }
+        } finally {
+            Constants.decoyPrefix = before;
+        }
+    }
+
+    // FragPipe hands a local fine-tune its decoy tag as a decoyPrefix line of the parameter file.
+    // Read the way FragCastLocalWorkflow.fineTuneOnLibrary reads it, that line is what every task is
+    // handed, an empty value included.
+    @Test
+    public void theParameterFilesDecoyPrefixReachesEveryTask(@TempDir Path dir) throws Exception {
+        Map<Field, Object> before = new HashMap<>();
+        for (Field f : Constants.class.getFields()) {
+            if (!Modifier.isFinal(f.getModifiers()) && Modifier.isStatic(f.getModifiers())) {
+                before.put(f, f.get(null));
+            }
+        }
+        try {
+            for (String tag : new String[] {"DECOY_", ""}) {
+                File params = dir.resolve("params.txt").toFile();
+                Files.write(params.toPath(), ("FragCast = fragcast\nnumThreads = 8\ndecoyPrefix = " +
+                        tag + "\n").getBytes(StandardCharsets.UTF_8));
+                HashMap<String, String> map = new HashMap<>();
+                ParameterUtils.processCommandLineInputs(new String[] {"--paramsList",
+                        params.getPath(), "--requirePinMzml", "false"}, map);
+                ParameterUtils.updateConstants(map);
+                assertEquals(tag, Constants.decoyPrefix);
+                for (String task : FragCastWeights.TASKS) {
+                    List<String> command = argv(task, "/models/x.onnx");
+                    assertEquals(tag, command.get(command.indexOf("--decoy-prefix") + 1),
+                            "[" + tag + "] " + task);
+                }
+            }
+        } finally {
+            for (Map.Entry<Field, Object> e : before.entrySet()) {
+                e.getKey().set(null, e.getValue());
+            }
         }
     }
 

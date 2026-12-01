@@ -290,14 +290,20 @@ that FragCast resolves them instead of dropping the precursors carrying them.
 MSBooster adds no hyperparameters of its own (see the caveats below). FragCast flags of your own go in
 `FragCastFineTuneCmdOpts`, for example `FragCastFineTuneCmdOpts = --epochs 20 --patience 5`. They are
 added after every flag MSBooster passes - `--task`, `--train`, `--onnx`, `--save-onnx`, `--threads`,
-`--exclude-in-source-fragments` and `--min-site-prob` when the parameters below ask for them, and
-`--license` - and FragCast takes the last value of a flag given twice, so a flag named there
-overrides MSBooster's. Nothing is checked or filtered. The same options go to each of the three
+`--decoy-prefix`, `--exclude-in-source-fragments` and `--min-site-prob` when the parameters below ask
+for them, and `--license` - and FragCast takes the last value of a flag given twice, so a flag named
+there overrides MSBooster's. Nothing is checked or filtered. The same options go to each of the three
 tasks, so name only flags all three accept: `--fast`, for one, is refused by `rt` and `im`. Whitespace
 separates arguments, and `"..."` or `'...'` keeps spaces inside one; there is no escape character, so
 a backslash is just a backslash, and a `#` cannot be part of a value because it starts a comment in
 the parameter file. `fragcast --help` lists the flags and their defaults, and each task's command is
 printed in the run log.
+
+Each of the three tasks leaves out the decoys. MSBooster passes the parameter file's `decoyPrefix`
+(`rev_` by default) as `--decoy-prefix`, and FragCast leaves out every precursor whose `ProteinId`
+entries, separated by `;`, all start with it, because a decoy's measured values belong to whatever
+target peptide really produced them. FragCast says how many it left out. An empty `decoyPrefix`
+leaves none out. FragPipe writes its own decoy tag there for every fine-tune it runs locally.
 
 A library FragSpecLib wrote as `library.parquet` flags two kinds of precursor whose measured values
 may belong to another peptide: in-source fragments, which elute with their parent peptide, and

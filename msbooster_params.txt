@@ -89,10 +89,12 @@ DiaNN = null                                     # path to the DIA-NN executable
 #
 # MSBooster adds no hyperparameters of its own: epochs, learning rate, batch
 # size, warmup, training depth and seed are FragCast's own, and MSBooster omits
-# those flags so each task trains the way the executable considers right. The
-# two filters below choose which precursors of the library to leave out. To
-# pass FragCast flags of your own, use FragCastFineTuneCmdOpts at the end of
-# this block.
+# those flags so each task trains the way the executable considers right. Every
+# task leaves out the decoys, the precursors whose ProteinId entries all start
+# with decoyPrefix above (passed as --decoy-prefix; empty leaves none out), and
+# the two filters below choose which other precursors of the library to leave
+# out. To pass FragCast flags of your own, use FragCastFineTuneCmdOpts at the
+# end of this block.
 #
 # The library's headers must be the ones FragCast's fine-tune reads:
 # ModifiedPeptideSequence and PrecursorCharge are required; NormalizedRetentionTime,

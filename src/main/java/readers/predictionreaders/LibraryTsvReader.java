@@ -25,12 +25,20 @@ import umich.ms.fileio.filetypes.library.Transition;
 import utils.Multithreader;
 import utils.ProgressReporter;
 
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.FileReader;
+import java.io.FileWriter;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.*;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 
 import static peptideptmformatting.PTMhandler.setUnimodObo;
+import static peptideptmformatting.PTMhandler.withoutTerminalMarkers;
 import static utils.Print.printInfo;
 
 public class LibraryTsvReader implements LibraryPredictionMapper {
@@ -48,7 +56,16 @@ public class LibraryTsvReader implements LibraryPredictionMapper {
         printInfo("Reading " + file);
         setUnimodObo();
         LibraryTsv libraryTsv = new LibraryTsv(Constants.unimodObo);
-        Multimap<String, Transition> transitions = libraryTsv.read(Paths.get(file));
+        Path library = Paths.get(file);
+        Path readable = readableByBatmassIo(library);
+        Multimap<String, Transition> transitions;
+        try {
+            transitions = libraryTsv.read(readable);
+        } finally {
+            if (readable != library) {
+                Files.deleteIfExists(readable);
+            }
+        }
 
         try {
             Set<String> ignoredFragmentIonTypesSet = FragmentIonConstants.makeIgnoredFragmentIonTypes();
@@ -109,6 +126,125 @@ public class LibraryTsvReader implements LibraryPredictionMapper {
             e.printStackTrace();
             System.exit(1);
         }
+    }
+
+    /**
+     * The library for batmass-io to read: {@code library} itself, or a copy of it when batmass-io would misread one
+     * of its modified sequences. batmass-io reads a C-term mod only right after the last residue, as
+     * PEPTIDEK(UniMod:2), and reads the letters of one after a marker - the c of PEPTIDEKc(UniMod:2), or an older
+     * library's '_' or '.' - as residues (PEPTIDEKUM), so the copy takes every sequence's markers out
+     * (PTMhandler.withoutTerminalMarkers). A marker before an N-term mod, n, '_' or '.', it reads, and an N-term
+     * mod without one it reads as one too (LibraryTsv.unifyTermini). It also reads one mod per residue
+     * or terminus: of PEPTIDEK[+114.0429][-0.9840], whose C-term mod follows a mod of the last residue, it drops the
+     * second and keys the precursor as PEPTIDEK[+114.0429], so that precursor's PSMs could be given this one's
+     * prediction; of PEPTIDEK(UniMod:121)(UniMod:2) it reads the letters of the second as residues. The copy leaves
+     * out a sequence with two mods in a row, marked or not, so its precursor gets no prediction rather than
+     * another's. The copy is beside the library, under a fixed name, as LibraryTsvReducer's is.
+     */
+    private static Path readableByBatmassIo(Path library) throws IOException {
+        int modifiedIdx;
+        try (BufferedReader reader = new BufferedReader(new FileReader(library.toFile()), 1 << 24)) {
+            String header = reader.readLine();
+            if (header == null) {
+                return library;
+            }
+            //the columns batmass-io reads the modified sequence from
+            List<String> columns = Arrays.asList(header.split("\t", -1));
+            modifiedIdx = columns.contains("ModifiedPeptideSequence") ?
+                    columns.indexOf("ModifiedPeptideSequence") : columns.indexOf("ModifiedPeptide");
+            if (modifiedIdx < 0) {
+                return library;
+            }
+            boolean misread = false;
+            String line;
+            while (!misread && (line = reader.readLine()) != null) {
+                String modifiedSequence = column(line, modifiedIdx);
+                misread = marksCtermMod(modifiedSequence) || hasTwoModsInARow(modifiedSequence);
+            }
+            if (!misread) {
+                return library;
+            }
+        }
+
+        Path whole = library.toAbsolutePath();
+        Path copy = whole.resolveSibling(whole.getFileName().toString().replaceFirst("\\.tsv$", "") +
+                "_unmarked.tsv");
+        printInfo("Writing " + copy.getFileName() + ", with no marker before a terminal mod and no peptide " +
+                "with two mods in a row");
+        Set<String> leftOut = new HashSet<>();
+        try (BufferedReader reader = new BufferedReader(new FileReader(library.toFile()), 1 << 24);
+             BufferedWriter writer = new BufferedWriter(new FileWriter(copy.toFile()), 1 << 24)) {
+            writer.write(reader.readLine());
+            writer.write("\n");
+            String line;
+            while ((line = reader.readLine()) != null) {
+                String[] ss = line.split("\t", -1);
+                if (ss.length > modifiedIdx) {
+                    if (hasTwoModsInARow(ss[modifiedIdx])) {
+                        leftOut.add(ss[modifiedIdx]);
+                        continue;
+                    }
+                    ss[modifiedIdx] = withoutTerminalMarkers(ss[modifiedIdx]);
+                }
+                writer.write(String.join("\t", ss));
+                writer.write("\n");
+            }
+        }
+        if (!leftOut.isEmpty()) {
+            printInfo("Warning: " + leftOut.size() + " modified sequences of " + library.getFileName() +
+                    " have two mods in a row on one residue or terminus, such as " + leftOut.iterator().next() +
+                    ", which batmass-io cannot read. They get no prediction.");
+        }
+        return copy;
+    }
+
+    //whether a modified sequence has two mods in a row, a marker between them or not, as
+    //PEPTIDEK(UniMod:121)c(UniMod:2), PEPTIDEK(UniMod:121)_(UniMod:2), PEPTIDEK[+114.0429][-0.984] and
+    //PEPM(UniMod:35)(UniMod:7)TIDEK do
+    private static boolean hasTwoModsInARow(String modifiedSequence) {
+        for (int i = 0; i < modifiedSequence.length(); i++) {
+            char c = modifiedSequence.charAt(i);
+            if (c == ')' || c == ']') {
+                int next = i + 1;
+                if (next < modifiedSequence.length() && isCtermMarker(modifiedSequence.charAt(next))) {
+                    next++;
+                }
+                if (next < modifiedSequence.length() &&
+                        (modifiedSequence.charAt(next) == '(' || modifiedSequence.charAt(next) == '[')) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    //whether a modified sequence writes its C-term mod after a marker, as PEPTIDEKc(UniMod:2), PEPTIDEKc[-12.3456],
+    //PEPTIDEK_(UniMod:2) and PEPTIDEK.[-0.984] do
+    private static boolean marksCtermMod(String modifiedSequence) {
+        if (!modifiedSequence.endsWith(")") && !modifiedSequence.endsWith("]")) {
+            return false;
+        }
+        int open = Math.max(modifiedSequence.lastIndexOf('('), modifiedSequence.lastIndexOf('['));
+        return open > 1 && isCtermMarker(modifiedSequence.charAt(open - 1));
+    }
+
+    //whether a character written right before a C-term mod is its marker: the c of the FragPipe notation, or an
+    //older library's '_' or '.'
+    private static boolean isCtermMarker(char c) {
+        return c == 'c' || c == '_' || c == '.';
+    }
+
+    //column idx of a tab-separated line, or "" if the line has fewer columns
+    private static String column(String line, int idx) {
+        int start = 0;
+        for (int i = 0; i < idx; i++) {
+            start = line.indexOf('\t', start) + 1;
+            if (start == 0) {
+                return "";
+            }
+        }
+        int end = line.indexOf('\t', start);
+        return end < 0 ? line.substring(start) : line.substring(start, end);
     }
 
     public PredictionEntryHashMap getPreds() {

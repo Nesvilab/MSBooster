@@ -235,6 +235,59 @@ public class FragCastPeptideListTest {
         }
     }
 
+    // A predicted library's ModifiedPeptideSequence writes an N-term mod after an n and a C-term mod
+    // after a c, as the pin does, and FragCast carries the ones it is sent into it. A n[0.0000] or
+    // c[0.0000] is no mod, so it gets no marker.
+    @Test
+    public void libraryInputKeepsThePinsTerminalMarkers(@TempDir Path dir) throws Exception {
+        allconstants.Constants.createPredFileOnly = true;
+        try {
+            Set<String> peptides = new HashSet<>();
+            for (String hit : collect(pin(dir, "n[42.0106]PEPTIDEK@2", "PEPTIDERc[-0.9840]@2",
+                    "n[42.0106]SEQUENCEKc[-0.9840]@2", "PEPTIDEK[114.0429]c[-0.9840]@3", "ELVISKc[0.0000]@2",
+                    "n[42.0106]LIVESKc[0.0000]@2", "n[0.0000]SEQUENCERc[-0.9840]@2",
+                    "n[42.0106]M[15.9949]PEPTIDER@2"))) {
+                peptides.add(hit.split(TAB, -1)[0]);
+            }
+            assertEquals(new HashSet<>(Arrays.asList("n[42.0106]PEPTIDEK", "PEPTIDERc[-0.9840]",
+                    "n[42.0106]SEQUENCEKc[-0.9840]", "PEPTIDEK[114.0429]c[-0.9840]", "ELVISK",
+                    "n[42.0106]LIVESK", "SEQUENCERc[-0.9840]", "n[42.0106]M[15.9949]PEPTIDER")), peptides);
+        } finally {
+            allconstants.Constants.createPredFileOnly = false;
+        }
+    }
+
+    // MSFragger writes a mass just below zero as [-0.0000]: no mod, as a [0.0000] is not, so FragCast is
+    // sent neither the mass nor a marker, and the library it writes keys as the pin's peptide does
+    @Test
+    public void aNegativeZeroMassIsLeftOutOfEitherInput(@TempDir Path dir) throws Exception {
+        String[] pinPeptides = {"PEPT[-0.0000]IDEK@2", "n[-0.0000]ELVISK@2", "LIVESKc[-0.0000]@2",
+                "n[42.0106]SEQUENCEKc[-0.0000]@2", "PEPTIDEM[15.9949]c[-0.0000]@2"};
+        for (boolean library : new boolean[] {true, false}) {
+            //the library input keeps the n of the N-term mass left; rescoring's base peptide has none
+            Set<String> expected = new HashSet<>(Arrays.asList("PEPTIDEK", "ELVISK", "LIVESK",
+                    library ? "n[42.0106]SEQUENCEK" : "[42.0106]SEQUENCEK", "PEPTIDEM[15.9949]"));
+            allconstants.Constants.createPredFileOnly = library;
+            try {
+                Set<String> peptides = new HashSet<>();
+                for (String hit : collect(pin(dir, pinPeptides))) {
+                    peptides.add(hit.split(TAB, -1)[0]);
+                }
+                assertEquals(expected, peptides, library ? "library input" : "rescoring input");
+            } finally {
+                allconstants.Constants.createPredFileOnly = false;
+            }
+        }
+    }
+
+    // Rescoring keys FragCast's predictions to the PSMs by the base peptide, so its input stays the base one
+    @Test
+    public void rescoringInputKeepsTheBasePeptide(@TempDir Path dir) throws Exception {
+        allconstants.Constants.createPredFileOnly = false;
+        assertEquals(new HashSet<>(Arrays.asList("[42.0106]PEPTIDEK[-0.9840]" + TAB + "2")),
+                collect(pin(dir, "n[42.0106]PEPTIDEKc[-0.9840]@2")));
+    }
+
     @Test
     public void aPinWithNoProteinColumnStillPredicts(@TempDir Path dir) throws Exception {
         // an unlabelled library beats a crash: getColumn would index at -1 and throw

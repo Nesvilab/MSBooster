@@ -34,6 +34,7 @@ import static utils.Print.printError;
 //lots of different ways to format peptide string
 public class PeptideFormatter {
     String base;
+    private String libraryInput;
     private String diann;
     private String librarytsv;
     private String stripped;
@@ -51,6 +52,9 @@ public class PeptideFormatter {
 
     public static Set<String> foundUnimods = ConcurrentHashMap.newKeySet(); //collection of previously used unimod codes
 
+    //whether the base peptide's last mod is a C-term mod: the c[mass] of a pin or peptide list, or a peptide written
+    //with "cterm" after it, as createFull writes one. A c[0.0000] or c[-0.0000] is no mod, so it does not set it,
+    //and a mod of the last residue before it is read as that residue's
     public boolean cterm = false;
 
     private void findPTMlocations() {
@@ -73,19 +77,26 @@ public class PeptideFormatter {
             peptide = peptide.substring(0, peptide.length() - 1);
         }
 
-        //remove 0.0000
-        peptide = peptide.replace("[0.0000]", "");
+        //a zero mass is no mod, whatever its sign: MSFragger writes a mass just below zero as [-0.0000], and a
+        //library writes either as [+0.0000], which unimodoboTObase drops
+        peptide = peptide.replace("[0.0000]", "").replace("[-0.0000]", "");
+
+        //an n or c still followed by a mass is a terminal mod, which a library's input keeps its marker for, as the
+        //pin writes it. The bare n or c a zero mass leaves is none
+        libraryInput = peptide.contains("c[") ? peptide : peptide.replace("c", "");
+        if (libraryInput.charAt(0) == 'n' && !libraryInput.startsWith("n[")) {
+            libraryInput = libraryInput.substring(1);
+        }
 
         //n and c term mods
         if (peptide.charAt(0) == 'n') {
             peptide = peptide.substring(1);
         }
-        if (peptide.contains("c")) {
-            peptide = peptide.replace("c", "");
+        if (peptide.contains("c[")) {
             cterm = true;
         }
 
-        base = peptide;
+        base = peptide.replace("c", "");
     }
 
     private void diannTObase(String peptide) {
@@ -96,8 +107,12 @@ public class PeptideFormatter {
         base = PTMhandler.formatPeptideSpecificToBase(peptide, unimodToMassMap, "[]");
     }
 
+    //a spectral library's modified sequence, with its mods in brackets. The n or c before a terminal mod (or an
+    //older library's '_' or '.') is taken out, so n[UniMod:1]PEPTIDEK and PEPTIDEKc[UniMod:2] key as the pin's
+    //peptide does, and a zero mass such as [+0.0000] is no mod, as a pin's [0.0000] or [-0.0000] is not
     private void unimodoboTObase(String peptide) {
-        base = PTMhandler.formatPeptideSpecificToBase(peptide, unimodOboToModMass, "[]");
+        base = PTMhandler.formatPeptideSpecificToBase(PTMhandler.withoutTerminalMarkers(peptide),
+                unimodOboToModMass, "[]").replace("[0.0000]", "").replace("[-0.0000]", "");
     }
 
     private void mspTObase(String peptide) {
@@ -494,6 +509,17 @@ public class PeptideFormatter {
 
     public String getBase() {
         return base;
+    }
+
+    /**
+     * The peptide as FragCast is sent it to predict a spectral library: the pin's or peptide list's own peptide,
+     * with an n before an N-term mass and a c before a C-term mass, as in n[42.0106]PEPTIDEKc[-0.9840] and
+     * PEPTIDEK[114.0429]c[-0.9840], and without its zero masses. A library marks its terminal mods with the same
+     * n and c (the FragPipe notation), and FragCast carries them into it. A zero mass is no mod, so the n or c of an
+     * n[0.0000] or c[-0.0000] is dropped with it. A peptide read from any other format gives its base peptide.
+     */
+    public String getLibraryInput() {
+        return libraryInput != null ? libraryInput : base;
     }
 
     public String getCharge() {

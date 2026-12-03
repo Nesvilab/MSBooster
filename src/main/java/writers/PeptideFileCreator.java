@@ -286,8 +286,10 @@ public class PeptideFileCreator {
                         //FragCast takes one precursor per line as peptide<TAB>charge. The charge is
                         //optional to FragCast - it expands rows that omit it across a charge range -
                         //so naming it is what keeps the library to the precursors actually searched.
-                        //The peptides carry their mods as delta masses (getBase), which FragCast
-                        //resolves against its full UniMod table. hSetHits is already "peptide<TAB>charge".
+                        //The peptides carry their mods as delta masses, which FragCast resolves
+                        //against its full UniMod table: for rescoring as the PSM's key (getBase), for a
+                        //library with the pin's n and c terminal markers (getLibraryInput). hSetHits is
+                        //already "peptide<TAB>charge".
                         printInfo("Writing FragCast input file");
                         myWriter = new FileWriter(outfile);
                         myWriter.write(Boolean.TRUE.equals(Constants.createPredFileOnly)

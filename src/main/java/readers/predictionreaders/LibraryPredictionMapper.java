@@ -92,7 +92,7 @@ public interface LibraryPredictionMapper {
                 }
             case "parquet":
             case "pq": {
-                //FragCast (or any DIA-NN/Spectronaut) library written as Parquet. Collect the pin
+                //FragCast (or any DIA-NN-style) library written as Parquet. Collect the pin
                 //precursors so only relevant entries are kept (empty when no pins -> keep everything).
                 HashSet<String> parquetPrecursors = new HashSet<>();
                 for (File pinFile : pinFiles) {

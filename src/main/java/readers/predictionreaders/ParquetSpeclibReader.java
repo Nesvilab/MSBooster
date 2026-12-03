@@ -41,12 +41,16 @@ import static peptideptmformatting.PTMhandler.setUnimodObo;
 import static utils.Print.printInfo;
 
 /**
- * Reads a FragCast (or any DIA-NN/Spectronaut) spectral library written as a Parquet file
+ * Reads a FragCast (or any DIA-NN-style) spectral library written as a Parquet file
  * ({@code build-library --format parquet}). It produces the exact same {@link PredictionEntryHashMap}
  * as {@link LibraryTsvReader} does for the equivalent TSV: precursors are grouped on consecutive
  * {@code (ModifiedPeptideSequence, PrecursorCharge)} rows, the key is the canonical base+charge
  * obtained by rewriting {@code (UniMod:N)} to {@code [UniMod:N]} and running it through
  * {@link PeptideFormatter} with the {@code unimod.obo} format, and per-fragment fields map 1:1.
+ * That format takes out the marker before a terminal mod - the {@code n} of {@code n(UniMod:1)PEPTIDEK}
+ * and the {@code c} of {@code PEPTIDEKc(UniMod:2)} in the FragPipe notation, or an older library's
+ * {@code _} or {@code .} - and reads a signed mass such as {@code [+42.0106]} as the pin's
+ * {@code [42.0106]}, so either keys as the pin's peptide does, as a library that writes no marker does.
  */
 public class ParquetSpeclibReader implements LibraryPredictionMapper {
     private PredictionEntryHashMap allPreds = new PredictionEntryHashMap();

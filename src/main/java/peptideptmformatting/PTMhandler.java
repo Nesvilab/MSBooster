@@ -317,13 +317,17 @@ public class PTMhandler {
     //unimodLabel: the word before the code, as in [UNIMOD:35]
     //ntermPrefix, ntermSuffix: written before and after an N-term mod
     //ctermPrefix: written before a C-term mod
-    //customModAsMass: a mod of the additional mods file without a UniMod code is written as its mass
-    //parentheses: mods are written in () instead of []
+    //customModAsMass: a mod of the additional mods file without a UniMod code is written as its mass, signed and to
+    //4 decimals in [], as [+308.1161] (signedMass)
+    //parentheses: UniMod codes are written in () instead of []
     private record ModNotation(String unimodLabel, String ntermPrefix, String ntermSuffix, String ctermPrefix,
                                boolean customModAsMass, boolean parentheses) {}
 
     private static final ModNotation DIANN_NOTATION = new ModNotation("UniMod", "", "", "", false, false);
-    private static final ModNotation LIBRARYTSV_NOTATION = new ModNotation("UniMod", "_", "", "_", true, true);
+    //the prediction server's modified column, which it writes back as the library's ModifiedPeptideSequence, in the
+    //FragPipe notation: an N-term mod after an n and a C-term mod after a c, as in n(UniMod:1)PEPTIDEK and
+    //PEPTIDEK(UniMod:121)c(UniMod:2)
+    private static final ModNotation LIBRARYTSV_NOTATION = new ModNotation("UniMod", "n", "", "c", true, true);
 
     //start is index of [
     //the DIA-NN ("diann") and library.tsv ("librarytsv") formats. A Koina model's peptides are written by
@@ -379,11 +383,15 @@ public class PTMhandler {
             //model won't predict this anyway
             peptide = peptide.substring(0, start) + peptide.substring(end + 1);
         } else if (notation.customModAsMass() && !NumberUtils.isDigits(unimod.substring(1))) {
-            //custom mod represented by mass
-            peptide = peptide.substring(0, start + 1) + reportedMass + peptide.substring(end);
+            //custom mod represented by mass, in [] whatever the codes are written in
+            peptide = peptide.substring(0, start) + "[" + signedMass(reportedMass) + "]" +
+                    peptide.substring(end + 1);
         } else {
-            peptide = peptide.substring(0, start + 1) + notation.unimodLabel() + ":" +
-                    unimod.substring(1) + peptide.substring(end);
+            //only this mod's brackets change, so a mass written before it keeps its []
+            String open = notation.parentheses() ? "(" : "[";
+            String close = notation.parentheses() ? ")" : "]";
+            peptide = peptide.substring(0, start) + open + notation.unimodLabel() + ":" +
+                    unimod.substring(1) + close + peptide.substring(end + 1);
         }
 
         //nterm
@@ -403,12 +411,16 @@ public class PTMhandler {
             peptide = peptide.substring(0, start) + notation.ctermPrefix() + peptide.substring(start);
         }
 
-        if (notation.parentheses()) {
-            peptide = peptide.replace("[", "(");
-            peptide = peptide.replace("]", ")");
-        }
-
         return new String[]{peptide, unimod}; //unimod is accepted unimod, or ""
+    }
+
+    /**
+     * A mod's mass as a spectral library writes one without a UniMod code: signed and to 4 decimals, as +308.1161
+     * and -0.9840. A mass that rounds to zero is +0.0000, never -0.0000.
+     */
+    static String signedMass(double mass) {
+        String signed = String.format(Locale.ROOT, "%+.4f", mass);
+        return signed.equals("-0.0000") ? "+0.0000" : signed;
     }
 
     //returns unimod for the reportedMass, or empty string if not found. A code the model cannot encode is not found
@@ -451,6 +463,31 @@ public class PTMhandler {
         return "";
     }
 
+    /**
+     * A spectral library's modified sequence without the marker before its terminal mods: the n and c a library
+     * writes in the FragPipe notation, as in n(UniMod:1)PEPTIDEK and PEPTIDEKc(UniMod:2), or the '_' or '.' an
+     * older one wrote. A '.', '_' or c is a marker when it is outside a mod and the next character opens one, and an
+     * n when it is also the first character, so the '.' of a mass such as [+42.0106] and the letters of UniMod are
+     * kept. A sequence without markers is returned as it is.
+     */
+    public static String withoutTerminalMarkers(String peptide) {
+        StringBuilder sb = new StringBuilder(peptide.length());
+        int depth = 0;
+        for (int i = 0; i < peptide.length(); i++) {
+            char c = peptide.charAt(i);
+            if (c == '[' || c == '(') {
+                depth++;
+            } else if (c == ']' || c == ')') {
+                depth--;
+            } else if (depth == 0 && (c == '.' || c == '_' || c == 'c' || (c == 'n' && i == 0)) &&
+                    i + 1 < peptide.length() && (peptide.charAt(i + 1) == '[' || peptide.charAt(i + 1) == '(')) {
+                continue;
+            }
+            sb.append(c);
+        }
+        return sb.toString();
+    }
+
     //works for diann
     public static String formatPeptideSpecificToBase(String peptide, Map<Integer, Double> modmap, String brackets) {
         char startBracket = brackets.charAt(0);
@@ -477,6 +514,10 @@ public class PTMhandler {
             String bracketContent = newpeptide.substring(newStarts.get(i) + 1, newEnds.get(i));
             int unimod;
             try {
+                //a UniMod code is digits alone; parseInt would read a signed mass such as +16 as one
+                if (!NumberUtils.isDigits(bracketContent)) {
+                    throw new NumberFormatException(bracketContent);
+                }
                 unimod = Integer.parseInt(bracketContent);
             } catch (NumberFormatException e) {
                 //bracket content is already a mass (e.g., unresolved unimod from library), keep as-is

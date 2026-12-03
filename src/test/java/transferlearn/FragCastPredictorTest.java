@@ -213,6 +213,37 @@ public class FragCastPredictorTest {
         assertTrue(rows.get(0)[0].contains("79.96"), rows.get(0)[0]);
     }
 
+    // A predicted library's ModifiedPeptideSequence writes an N-term mod after an n and a C-term mod
+    // after a c, as the peptide list does, and FragCast carries the ones it is sent into it. A n[0.0000]
+    // or c[0.0000] is no mod, so it gets no marker.
+    @Test
+    public void theTerminalMarkersAreSentAsTheListHasThem() throws Exception {
+        List<String[]> rows = convert(peptideList("n[42.0106]PEPTIDEK2", "PEPTIDERc[-0.9840]2",
+                "n[42.0106]SEQUENCEKc[-0.9840]2", "PEPTIDEK[114.0429]c[-0.9840]2", "ELVISKc[0.0000]2",
+                "n[0.0000]LIVESKc[-0.9840]2", "n[42.0106]M[15.9949]PEPTIDER2"), 2, 2);
+        List<String> peptides = new ArrayList<>();
+        for (String[] row : rows) {
+            peptides.add(row[0]);
+        }
+        assertEquals(Arrays.asList("n[42.0106]PEPTIDEK", "PEPTIDERc[-0.9840]", "n[42.0106]SEQUENCEKc[-0.9840]",
+                "PEPTIDEK[114.0429]c[-0.9840]", "ELVISK", "LIVESKc[-0.9840]", "n[42.0106]M[15.9949]PEPTIDER"),
+                peptides);
+    }
+
+    // MSFragger writes a mass just below zero as [-0.0000]: no mod, as a [0.0000] is not, so FragCast is
+    // sent neither the mass nor a marker
+    @Test
+    public void aNegativeZeroMassIsNotSent() throws Exception {
+        List<String[]> rows = convert(peptideList("PEPT[-0.0000]IDEK2", "n[-0.0000]ELVISK2", "LIVESKc[-0.0000]2",
+                "n[42.0106]SEQUENCEKc[-0.0000]2", "PEPTIDEM[15.9949]c[-0.0000]2"), 2, 2);
+        List<String> peptides = new ArrayList<>();
+        for (String[] row : rows) {
+            peptides.add(row[0]);
+        }
+        assertEquals(Arrays.asList("PEPTIDEK", "ELVISK", "LIVESK", "n[42.0106]SEQUENCEK", "PEPTIDEM[15.9949]"),
+                peptides);
+    }
+
     @Test
     public void withoutAnMzRangeEveryChargeIsWritten() throws Exception {
         assertEquals(Arrays.asList("1", "2", "3", "4"), charges(convert(peptideList("PEPTIDEK"), 1, 4)));

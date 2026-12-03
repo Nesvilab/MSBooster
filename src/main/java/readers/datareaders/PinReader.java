@@ -339,8 +339,10 @@ public class PinReader {
                 //which is what createPredFileOnly means. FragCast fills ProteinId, AllMappedProteins
                 //and Proteotypic from it, and the AlphaPeptDeep writer above carries it for the same
                 //reason. Rescoring never reads those columns, so its input keeps the two it had.
+                //A library's peptide also keeps the n and c its terminal mods are written after, which
+                //FragCast carries into the library's ModifiedPeptideSequence (getLibraryInput).
                 hSetHits.add(Boolean.TRUE.equals(Constants.createPredFileOnly)
-                        ? pf.getBase() + "\t" + pf.getCharge() + "\t" + proteinsOrEmpty()
+                        ? pf.getLibraryInput() + "\t" + pf.getCharge() + "\t" + proteinsOrEmpty()
                         : pf.getBase() + "\t" + pf.getCharge());
             }
         }

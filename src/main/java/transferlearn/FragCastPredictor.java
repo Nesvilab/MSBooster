@@ -552,8 +552,8 @@ public class FragCastPredictor {
         if (!FragCastCharges.canPredict(charge)) {
             return;
         }
-        //getBase carries the modifications as delta masses, which is what FragCast resolves against
-        //its own UniMod table
+        //getLibraryInput carries the modifications as delta masses, which is what FragCast resolves
+        //against its own UniMod table, and keeps the n and c a library marks its terminal mods with
         final PeptideFormatter pf = new PeptideFormatter(peptide, charge, "apdpred");
         if (!mzRange.admits(pf.getBase(), Integer.parseInt(charge.trim()))) {
             return;
@@ -561,7 +561,7 @@ public class FragCastPredictor {
         //normalised like every other protein column MSBooster writes: a peptide list is as free to
         //terminate its labels with a ';' as MSFragger's pin is, and FragCast reads one either way as
         //"this peptide is shared" (see ProteinLabels)
-        writer.write(pf.getBase() + "\t" + charge + "\t" +
+        writer.write(pf.getLibraryInput() + "\t" + charge + "\t" +
                 ProteinLabels.normalize(proteins) + "\t" + isDecoy + "\n");
     }
 

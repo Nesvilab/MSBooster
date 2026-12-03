@@ -66,7 +66,6 @@ class KoinaAltimeterTest {
         assertTrue(ALTIMETER.allowedFragmentationTypes().isEmpty(), "it is sent no fragmentation");
         assertTrue(ALTIMETER.peptideFormat().camOnBareCys());
         assertEquals(Set.of("C4", "M35"), ALTIMETER.modRule().allowedMods());
-        assertEquals(MODEL, ALTIMETER.citationKey());
     }
 
     @Test

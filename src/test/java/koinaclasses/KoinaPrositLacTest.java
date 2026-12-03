@@ -60,7 +60,6 @@ class KoinaPrositLacTest {
             assertEquals(1, spec.limits().minCharge(), model);
             assertEquals(6, spec.limits().maxCharge(), model);
             assertEquals(1000, spec.batchSize(), model);
-            assertEquals(model, spec.citationKey(), model);
             assertFalse(spec.singleThreadFormatting(), model);
         }
         KoinaModelSpec intensity = KoinaModelRegistry.require("Prosit_2025_intensity_lac");

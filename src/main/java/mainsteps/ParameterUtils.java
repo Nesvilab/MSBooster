@@ -1,7 +1,7 @@
 package mainsteps;
 
 import allconstants.*;
-import citations.KoinaYamlParser;
+import citations.KoinaCitation;
 import features.spectra.MassCalculator;
 import peptideptmformatting.PTMhandler;
 import utils.Model;
@@ -409,10 +409,9 @@ public class ParameterUtils {
         // Write the modified lines back to the file
         Files.write(Paths.get(Constants.paramsList), modifiedLines);
 
-        //write citations of models used
+        //cite Koina if a model used came from it
         if (!Constants.KoinaURL.isEmpty()) {
-            KoinaYamlParser kyp = new KoinaYamlParser();
-            kyp.writeCitations(models);
+            KoinaCitation.writeCitation(models);
         }
     }
 }

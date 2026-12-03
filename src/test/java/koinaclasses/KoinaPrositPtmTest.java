@@ -161,7 +161,6 @@ class KoinaPrositPtmTest {
             assertEquals(1, spec.limits().minCharge(), model);
             assertEquals(6, spec.limits().maxCharge(), model);
             assertEquals(1000, spec.batchSize(), model);
-            assertEquals(model, spec.citationKey(), model);
         }
     }
 
@@ -240,10 +239,8 @@ class KoinaPrositPtmTest {
                 tof2024.trustKoinaMz(), tof2024.modMassMap(), tof2024.modRule(), tof2024.encodableMods(),
                 tof2024.limits(), tof2024.batchSize(), tof2024.minCe(), tof2024.maxCe(), tof2024.calibrateCe(),
                 tof2024.instrumentMap(), tof2024.fragmentations(), tof2024.isobaricLabel(),
-                tof2024.takesIsobaricLabels(), tof2024.sortBatchByLength(), tof2024.singleThreadFormatting(),
-                tof2023.name());
+                tof2024.takesIsobaricLabels(), tof2024.sortBatchByLength(), tof2024.singleThreadFormatting());
         assertEquals(renamed, tof2023);
-        assertEquals("ms2pip_timsTOF2023", tof2023.citationKey());
 
         String[][] trips = {
                 {"R.AVLDQGSTWPEM[15.9949]AGK.S", "AVLDQGSTWPEM[UNIMOD:35]AGK", "", "AVLDQGSTWPEM[15.9949]AGK"},

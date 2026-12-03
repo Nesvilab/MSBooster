@@ -46,7 +46,6 @@ public final class KoinaModelRegistry {
     private static final List<KoinaModelSpec> ALL = List.of(
             //RT
             alphapept("AlphaPept_rt_generic", Kind.RT)
-                    .citationKey("AlphaPeptDeep_rt_generic")
                     .build(),
             prosit("Prosit_2019_irt", Kind.RT)
                     .build(),
@@ -78,7 +77,6 @@ public final class KoinaModelRegistry {
 
             //MS2
             ms2pip("ms2pip_2021_HCD")
-                    .citationKey("ms2pip_HCD2021")
                     .build(),
             ms2pip("ms2pip_timsTOF2024")
                     .build(),
@@ -95,7 +93,6 @@ public final class KoinaModelRegistry {
             alphapept("AlphaPept_ms2_generic", Kind.MS2)
                     .inputs(PRECURSOR_CHARGES, COLLISION_ENERGIES, INSTRUMENT_TYPES).calibrateCe(true)
                     .batchSize(500)
-                    .citationKey("AlphaPeptDeep_ms2_generic")
                     .build(),
             prosit("Prosit_2019_intensity", Kind.MS2)
                     .inputs(PRECURSOR_CHARGES, COLLISION_ENERGIES).calibrateCe(true)
@@ -165,7 +162,6 @@ public final class KoinaModelRegistry {
             //IM
             alphapept("AlphaPept_ccs_generic", Kind.IM)
                     .imConversion(ImConversion.CCS_N2)
-                    .citationKey("AlphaPeptDeep_ccs_generic")
                     .build(),
             KoinaModelSpec.builder("IM2Deep", Kind.IM)
                     .imConversion(ImConversion.CCS_N2)

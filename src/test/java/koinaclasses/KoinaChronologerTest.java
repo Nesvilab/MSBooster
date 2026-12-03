@@ -57,7 +57,6 @@ class KoinaChronologerTest {
         assertEquals(50, CHRONOLOGER.limits().maxLength());
         assertFalse(CHRONOLOGER.limits().skipFreeCys());
         assertEquals(1000, CHRONOLOGER.batchSize());
-        assertEquals("Chronologer_RT", CHRONOLOGER.citationKey());
     }
 
     //the pairs of Koina's amino_acid_unimod_map and n_terminal_mod_map, but succinyl (K-125) and the N-term pyro

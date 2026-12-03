@@ -130,23 +130,18 @@ class KoinaModelRegistryTest {
             assertSame(spec, KoinaModelRegistry.find(spec.name().toLowerCase()));
         }
         assertNull(KoinaModelRegistry.find("PredFull"));
-        assertNull(KoinaModelRegistry.find("AlphaPeptDeep_ms2_generic")); //a citation key, not a model name
+        assertNull(KoinaModelRegistry.find("AlphaPeptDeep_ms2_generic")); //an alias Koina's docs use, not a model name
         assertNull(KoinaModelRegistry.find("DIA-NN"));
         assertNull(KoinaModelRegistry.find(""));
         assertNull(KoinaModelRegistry.find(null));
     }
 
-    //D14: a citation key is not a model name, and neither is any alias Koina's own docs use for a model
+    //D14: no alias Koina's own docs use for a model is a model name
     @Test
-    void noCitationKeyOrAliasIsAModelName() {
+    void noKoinaAliasIsAModelName() {
         HashMap<String, String> lowercase = new LowercaseModelMapper().getLowercaseToModel();
-        List<String> aliases = new ArrayList<>(List.of("AlphaPeptDeep_rt_generic", "AlphaPeptDeep_ms2_generic",
-                "AlphaPeptDeep_ccs_generic", "ms2pip_HCD2021"));
-        for (KoinaModelSpec spec : KoinaModelRegistry.all()) {
-            if (!spec.citationKey().equals(spec.name())) {
-                aliases.add(spec.citationKey());
-            }
-        }
+        List<String> aliases = List.of("AlphaPeptDeep_rt_generic", "AlphaPeptDeep_ms2_generic",
+                "AlphaPeptDeep_ccs_generic", "ms2pip_HCD2021");
         for (String alias : aliases) {
             assertNull(KoinaModelRegistry.find(alias), alias);
             assertFalse(lowercase.containsKey(alias.toLowerCase()), alias + " can be selected by name");
@@ -252,7 +247,7 @@ class KoinaModelRegistryTest {
     }
 
     @Test
-    void theBatchSizesAndCitationKeysAreThoseOfToday() {
+    void theBatchSizesAreThoseOfToday() {
         for (KoinaModelSpec spec : KoinaModelRegistry.all()) {
             int expectedBatch = 1000;
             if (spec.name().equals("UniSpec") || spec.name().equals("Prosit_2025_intensity_MultiFrag")
@@ -263,16 +258,6 @@ class KoinaModelRegistryTest {
             }
             assertEquals(expectedBatch, spec.batchSize(), spec.name());
             assertEquals(spec.name().startsWith("AlphaPept_"), spec.sortBatchByLength(), spec.name());
-        }
-        assertEquals("ms2pip_HCD2021", KoinaModelRegistry.find("ms2pip_2021_HCD").citationKey());
-        assertEquals("AlphaPeptDeep_rt_generic", KoinaModelRegistry.find("AlphaPept_rt_generic").citationKey());
-        assertEquals("AlphaPeptDeep_ms2_generic", KoinaModelRegistry.find("AlphaPept_ms2_generic").citationKey());
-        assertEquals("AlphaPeptDeep_ccs_generic", KoinaModelRegistry.find("AlphaPept_ccs_generic").citationKey());
-        assertEquals("UniSpec", KoinaModelRegistry.find("UniSpec").citationKey());
-        for (String model : List.of("Prosit_2025_irt_22PTM", "Prosit_2025_intensity_22PTM",
-                "Prosit_2025_intensity_40PTM", "ms2pip_timsTOF2023", "Prosit_2025_intensity_lac",
-                "Prosit_2025_irt_lac", "Chronologer_RT", "Altimeter_2024_intensities")) {
-            assertEquals(model, KoinaModelRegistry.find(model).citationKey());
         }
     }
 
@@ -647,8 +632,6 @@ class KoinaModelRegistryTest {
                 () -> KoinaModelSpec.builder("x", Kind.MS2).calibrateCe(true).build());
         assertThrows(IllegalArgumentException.class,
                 () -> KoinaModelSpec.builder("x", Kind.MS2).batchSize(0).build());
-        assertThrows(IllegalArgumentException.class,
-                () -> KoinaModelSpec.builder("x", Kind.MS2).citationKey("").build());
         assertThrows(IllegalArgumentException.class,
                 () -> KoinaModelSpec.builder("x", Kind.RT).modRule(KoinaModelSpec.ModRule.ANY_KNOWN).build());
 

@@ -456,5 +456,5 @@ Please cite the following when using Koina with MSBooster: Lautenbacher L, Yang 
 Democratizing machine learning for proteomics research. Nat Commun 16, 9933 (2025).
 https://doi.org/10.1038/s41467-025-64870-5
 
-Please also cite each Koina model you used. MSBooster prints their citations at the end of the run and appends them,
-as `#CITATIONS:` lines, to the parameter file given with `--paramsList`.
+MSBooster prints this citation at the end of a run whose models include a Koina model, and appends it, as
+`#CITATIONS:` lines, to the parameter file given with `--paramsList`.

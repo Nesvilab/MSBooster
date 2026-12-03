@@ -68,7 +68,6 @@ import java.util.concurrent.ConcurrentHashMap;
  * @param singleThreadFormatting the peptides are formatted on one thread, in pin order, because the UniMod code
  *                               a mass gets depends on the codes found before it
  *                               ({@link PeptideFormatter#foundUnimods})
- * @param citationKey            the model's path in koina_citations.yml, without the slashes and /infer
  */
 public record KoinaModelSpec(
         String name,
@@ -92,8 +91,7 @@ public record KoinaModelSpec(
         boolean isobaricLabel,
         boolean takesIsobaricLabels,
         boolean sortBatchByLength,
-        boolean singleThreadFormatting,
-        String citationKey) {
+        boolean singleThreadFormatting) {
 
     public static final String INTENSITIES = "intensities";
     public static final String MZ = "mz";
@@ -113,9 +111,6 @@ public record KoinaModelSpec(
         requireNonNull(name, "encodableMods", encodableMods);
         requireNonNull(name, "limits", limits);
         requireNonNull(name, "instrumentMap", instrumentMap);
-        if (citationKey == null || citationKey.isBlank()) {
-            throw new IllegalArgumentException(name + ": no citation key");
-        }
 
         //EnumSet iterates in declaration order, which is the order the inputs are sent in
         EnumSet<Input> inputSet = EnumSet.noneOf(Input.class);
@@ -921,7 +916,7 @@ public record KoinaModelSpec(
      * MS2 models are sent the charge, answer intensities, mz and annotation, and annotate fragments as "y3+1".
      * Every model defaults to the Prosit peptide format and mods (all of them encodable), no limits, 1000
      * precursors per request, a collision energy range of 20-40 that is not calibrated, the run's instrument, no
-     * fragmentation restriction, isobaric labels taken, and its own name as citation key.
+     * fragmentation restriction and isobaric labels taken.
      */
     public static final class Builder {
         private final String name;
@@ -946,12 +941,10 @@ public record KoinaModelSpec(
         private boolean takesIsobaricLabels = true;
         private boolean sortBatchByLength = false;
         private boolean singleThreadFormatting = false;
-        private String citationKey;
 
         private Builder(String name, Kind kind) {
             this.name = name;
             this.kind = kind;
-            this.citationKey = name;
             switch (kind) {
                 case RT:
                     outputs = List.of("irt");
@@ -1073,17 +1066,12 @@ public record KoinaModelSpec(
             return this;
         }
 
-        public Builder citationKey(String citationKey) {
-            this.citationKey = citationKey;
-            return this;
-        }
-
         public KoinaModelSpec build() {
             return new KoinaModelSpec(name, kind, inputs.isEmpty() ? EnumSet.noneOf(Input.class)
                     : EnumSet.copyOf(inputs), outputs, imConversion, peptideFormat, annotationParser,
                     trustKoinaMz, modMassMap, modRule, encodableMods, limits, batchSize, minCe, maxCe, calibrateCe,
                     instrumentMap, fragmentations, isobaricLabel, takesIsobaricLabels, sortBatchByLength,
-                    singleThreadFormatting, citationKey);
+                    singleThreadFormatting);
         }
     }
 }

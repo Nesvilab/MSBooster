@@ -4,8 +4,8 @@ Every Koina model MSBooster can call is one `KoinaModelSpec` in `koinaclasses.Ko
 MSBooster reads the spec: the model lists (`ModelCollections.KoinaRTmodels`, `KoinaMS2models`, `KoinaIMmodels`,
 `KoinaModels`, `KoinaIsoLabelmodels`, `allowedFragmentationTypes`, `NceConstants.nceModels`, `LowercaseModelMapper`),
 the request `JSONWriter` writes, how the response is parsed, how peptides are written for the model and read back,
-which PSMs and mods it is sent (`KoinaPreCheck`), the start-up check (`KoinaModelCheck`), the NCE calibration range
-and the citation. Adding a model takes the steps below. A new model goes into none of the lists of the best model
+which PSMs and mods it is sent (`KoinaPreCheck`), the start-up check (`KoinaModelCheck`) and the NCE calibration
+range. Adding a model takes the steps below. A new model goes into none of the lists of the best model
 search (`ModelCollections.generalRTmodels` and the others) unless it was evaluated for them; it can still be searched
 by naming it in `rtSearchModelsString`, `ms2SearchModelsString` or `imSearchModelsString`.
 
@@ -36,7 +36,6 @@ say it takes:
 | `takesIsobaricLabels(false)` | the model cannot be sent TMT or iTRAQ, so a search with one cannot use it (IM2Deep) |
 | `sortBatchByLength(true)` | the precursors are sorted by length before they are split into requests (AlphaPeptDeep) |
 | `singleThreadFormatting(true)` | the peptides are formatted on one thread; required by a mod rule that remembers the codes it found (`ModRule.ANY_KNOWN`) |
-| `citationKey(...)` | the model's path in `koina_citations.yml`, without the slashes and `/infer` (default: the model name) |
 
 The `KoinaModelSpec` constructor refuses a spec that contradicts itself, such as an annotation parser on a model that
 is not an MS2 model, or a collision energy calibrated but not sent.
@@ -48,7 +47,7 @@ setting: FragPipe loads `KoinaModelRegistry` from the MSBooster jar on its own, 
 strategy that needs a `PTMhandler` table reaches it only when it is called.
 
 `KoinaModelRegistryTest` pins the registry: add the model to its model sets and to the expectations of each list,
-input, batch size and citation key it checks.
+input and batch size it checks.
 
 ## 2. The golden fixture
 `koinaclasses.KoinaGoldenTest` fails for a model of the registry without a complete folder under
@@ -68,18 +67,10 @@ The folder layout and the update mode are described in `src/test/resources/koina
 the goldens do not show, such as the reason a peptide is not sent, get unit tests of their own, as in
 `KoinaAltimeterTest`, `KoinaChronologerTest`, `KoinaPrositLacTest` and `KoinaPrositPtmTest`.
 
-## 3. The citation
-`src/main/resources/koina_citations.yml` is Koina's https://koina.wilhelmlab.org/openapi.yml. MSBooster prints the
-`### Citation` section of the model's path, `/<citationKey>/infer`, and writes it into the parameter file
-(`citations.KoinaYamlParser`). If the path is missing, download the file again and change the date in its header.
-If Koina gives no citation to print, write one into the section and list the edit in the header comment of the file,
-as is done for the models there. `KoinaYamlParserTest.everyKoinaModelHasACitation` fails for a model whose key has
-no citation.
-
-## 4. The documentation
+## 3. The documentation
 Add the model to the table in [Koina.md](Koina.md), with what it is sent, its mods and the peptides it takes.
 
-## 5. FragPipe
+## 4. FragPipe
 FragPipe offers the Koina models in the MSBooster panel of the Validation tab. In
 `FragPipe-GUI/src/main/java/org/nesvilab/fragpipe/`:
 - `tools/msbooster/MSBoosterPanel.java`: append the display name and the MSBooster name to `RT_MODELS`,

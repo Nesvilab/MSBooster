@@ -158,8 +158,7 @@ class KoinaModelCallerParseTest {
                 im2deep.annotationParser(), im2deep.trustKoinaMz(), im2deep.modMassMap(), im2deep.modRule(),
                 im2deep.encodableMods(), im2deep.limits(), im2deep.batchSize(), im2deep.minCe(), im2deep.maxCe(),
                 im2deep.calibrateCe(), im2deep.instrumentMap(), im2deep.fragmentations(), im2deep.isobaricLabel(),
-                im2deep.takesIsobaricLabels(), im2deep.sortBatchByLength(), im2deep.singleThreadFormatting(),
-                im2deep.citationKey());
+                im2deep.takesIsobaricLabels(), im2deep.sortBatchByLength(), im2deep.singleThreadFormatting());
         String ims = output("ccs", "FP32", 2, 1, "0.875,1.0625");
 
         KoinaLibReader klr = new KoinaLibReader("IM2Deep");

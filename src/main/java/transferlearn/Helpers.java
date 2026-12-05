@@ -735,6 +735,20 @@ public class Helpers {
         return value;
     }
 
+    /**
+     * Write FragPipe's custom-modification string - {@code ;}-separated entries, each
+     * {@code name@site,composition,loss_composition,mass} - as the TSV that
+     * {@link Constants#additionalModsFile} names, which the mod tables of
+     * {@link peptideptmformatting.PTMhandler} read, and the server-side predictor and trainer upload.
+     *
+     * <p>The mod tables read only the name and the mass, by column, so a composition is copied as it
+     * stands - isotopes such as {@code 2H(6)} included - and a comma after the mass, as in the
+     * example of FragPipe's tooltip, only adds an empty column after it, which the prediction server
+     * strips off with the line's other surrounding whitespace. An entry that is empty or blank, as
+     * {@code ;;} or a {@code ;} followed by spaces leaves, is skipped: as a line of its own it has no
+     * mass column, and reading one ended the run. Surrounding spaces are trimmed off each entry, as
+     * FragCast trims them.
+     */
     public static void customModsStringToTsv(String mods) {
         //hardcoded to write to path
         try {
@@ -746,7 +760,10 @@ public class Helpers {
 
             String[] individualMods = mods.split(";");
             for (String mod : individualMods) {
-                String line = mod.replace(",", "\t");
+                if (mod.trim().isEmpty()) {
+                    continue;
+                }
+                String line = mod.trim().replace(",", "\t");
                 writer.write(line + "\n");
             }
             writer.close();

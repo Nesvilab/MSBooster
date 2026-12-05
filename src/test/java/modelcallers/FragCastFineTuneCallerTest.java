@@ -35,6 +35,7 @@ import java.util.Map;
 import allconstants.Constants;
 import allconstants.FragCastWeights;
 import mainsteps.ParameterUtils;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -51,6 +52,18 @@ public class FragCastFineTuneCallerTest {
     public void setUp() {
         Constants.FragCast = "fragcast";
         Constants.numThreads = 8;
+    }
+
+    private String customModsBefore;
+
+    @BeforeEach
+    public void saveCustomMods() {
+        customModsBefore = Constants.FragCastCustomMods;
+    }
+
+    @AfterEach
+    public void restoreCustomMods() {
+        Constants.FragCastCustomMods = customModsBefore;
     }
 
     private static List<String> argv(String task, String baseOnnx) {
@@ -432,6 +445,72 @@ public class FragCastFineTuneCallerTest {
         }
     }
 
+    // A training precursor carrying a mass FragCast cannot resolve is left out of the task, so a label
+    // outside UniMod is learned only when FragCast is handed its composition. Every task is handed the
+    // parameter once, trimmed and otherwise as written, after the training filters and before the
+    // license and the user's options - so a --custom-mods of the user's own is the one FragCast keeps.
+    @Test
+    public void everyTaskIsHandedTheCustomModsBeforeTheLicenseAndTheUsersOptions() {
+        Boolean excludeBefore = Constants.FragCastExcludeInSourceFragments;
+        String licenseBefore = Constants.FragCastLicense;
+        String optsBefore = Constants.FragCastFineTuneCmdOpts;
+        try {
+            Constants.FragCastExcludeInSourceFragments = true;
+            Constants.FragCastLicense = "license.dat";
+            Constants.FragCastCustomMods = " " + FragCastModelCallerTest.BIOTIN_LABELS + "\t";
+            for (String task : FragCastWeights.TASKS) {
+                Constants.FragCastFineTuneCmdOpts = "";
+                List<String> command = argv(task, "/models/x.onnx");
+                int mods = command.indexOf("--custom-mods");
+                assertTrue(mods > 0, task + " was not handed the custom mods: " + command);
+                assertEquals(mods, command.lastIndexOf("--custom-mods"), task + ": " + command);
+                assertEquals(FragCastModelCallerTest.BIOTIN_LABELS, command.get(mods + 1), task);
+                assertTrue(command.indexOf("--decoy-prefix") < mods
+                        && command.indexOf("--exclude-in-source-fragments") < mods
+                        && mods < command.indexOf("--license"), task + ": " + command);
+
+                Constants.FragCastFineTuneCmdOpts = "--custom-mods Mine@K,C(1),,12.0";
+                List<String> overridden = argv(task, "/models/x.onnx");
+                assertEquals(Arrays.asList("--custom-mods", "Mine@K,C(1),,12.0"),
+                        overridden.subList(overridden.size() - 2, overridden.size()), task);
+            }
+        } finally {
+            Constants.FragCastExcludeInSourceFragments = excludeBefore;
+            Constants.FragCastLicense = licenseBefore;
+            Constants.FragCastFineTuneCmdOpts = optsBefore;
+        }
+    }
+
+    // None is nothing, on every task: the command is the one it always was.
+    @Test
+    public void blankCustomModsLeaveEveryTaskAsItWas() {
+        for (String task : FragCastWeights.TASKS) {
+            Constants.FragCastCustomMods = "";
+            List<String> plain = argv(task, "/models/x.onnx");
+            assertFalse(plain.contains("--custom-mods"), task + " passed an empty value: " + plain);
+            for (String blank : new String[] {" ", " \t ", null}) {
+                Constants.FragCastCustomMods = blank;
+                assertEquals(plain, argv(task, "/models/x.onnx"), task + " [" + blank + "]");
+            }
+        }
+    }
+
+    // The custom mods are MSBooster's parameter rather than options of the user's, as the filters
+    // are: a failed task with them set still costs only that task - unless what failed was FragCast
+    // refusing them, which every task would repeat (see FragCastTransferLearnerTest).
+    @Test
+    public void theCustomModsAreNotTheUsersOptions() {
+        String optsBefore = Constants.FragCastFineTuneCmdOpts;
+        try {
+            Constants.FragCastCustomMods = FragCastModelCallerTest.BIOTIN_LABELS;
+            Constants.FragCastFineTuneCmdOpts = "";
+            assertFalse(FragCastFineTuneCaller.hasCmdOpts());
+            assertTrue(FragCastFineTuneCaller.cmdOpts().isEmpty());
+        } finally {
+            Constants.FragCastFineTuneCmdOpts = optsBefore;
+        }
+    }
+
     private static final List<String> RT_LOG = Arrays.asList(
             "[2026-08-18 14:39:49 INFO] Fine-tune: task=rt params=334337 base=FragCast-RT.onnx",
             "[2026-08-18 14:39:49 INFO] No --eval given: holding out 10% of --train (303 precursors) for model selection",
@@ -657,6 +736,29 @@ public class FragCastFineTuneCallerTest {
             assertFalse(FragCastFineTuneOutcome.parse("rt", code, existingFile(), RT_LOG).noTrainingData(),
                     "exit code " + code + " was read as an empty library");
         }
+    }
+
+    // FragCast parses --custom-mods before it reads the library and, at the first entry it cannot
+    // parse, prints one "error: --custom-mods: ..." line and exits 1. That line is what tells a
+    // refusal every task would repeat apart from any other failure, so its reason is read out whole;
+    // no other line, and no run that exited 0, is taken for one.
+    @Test
+    public void aRefusalOfTheCustomModsIsReadOutOfItsErrorLine() {
+        String reason = "--custom-mods: custom mod 'MyPTM@A,H(2)O(2)S(2),H(1)O(1),97.94962,' must "
+                + "have 4 comma-separated fields (name@site,composition,loss_composition,mass)";
+        List<String> refused = Arrays.asList("[2026-12-04 21:27:47 INFO] FragCast v0.7.0",
+                "error: " + reason);
+        FragCastFineTuneOutcome outcome = FragCastFineTuneOutcome.parse("rt", 1, existingFile(), refused);
+        assertEquals(reason, outcome.customModsRefusal);
+        assertNotNull(outcome.unusableReason());
+        assertFalse(outcome.noTrainingData());
+
+        assertNull(FragCastFineTuneOutcome.parse("rt", 0, existingFile(), refused).customModsRefusal,
+                "a run that exited 0 was read as a refusal");
+        assertNull(FragCastFineTuneOutcome.parse("rt", 1, existingFile(),
+                Arrays.asList("error: --train: no such file lib.tsv")).customModsRefusal,
+                "another fatal error was read as a refusal of the custom mods");
+        assertNull(FragCastFineTuneOutcome.parse("rt", 1, existingFile(), RT_LOG).customModsRefusal);
     }
 
     // FragCast decides whether a training set is big enough to learn from, by selecting the best

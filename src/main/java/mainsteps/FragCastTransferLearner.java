@@ -67,8 +67,8 @@ public class FragCastTransferLearner {
 
     /**
      * A task failed, or wrote no weights, while {@link Constants#FragCastFineTuneCmdOpts}
-     * was handing FragCast options of the user's own. The message says so and names them; the caller
-     * reports it and stops.
+     * was handing FragCast options of the user's own, or FragCast refused the custom mods every task
+     * is handed. The message says which and names them; the caller reports it and stops.
      */
     public static class CmdOptsFailure extends Exception {
         CmdOptsFailure(String message) {
@@ -89,15 +89,17 @@ public class FragCastTransferLearner {
      *
      * <p>A task that fails, or finishes without a weights file, costs only that task - unless
      * {@link Constants#FragCastFineTuneCmdOpts} is set, and then it ends the run (see
-     * {@link #stopIfTheCmdOptsMayBeTheCause}). A library with nothing to train a task on, and a task
-     * that would overwrite its own starting weights, are skipped either way: neither says anything
-     * about the options.
+     * {@link #stopIfTheCmdOptsMayBeTheCause}). A task FragCast refused the custom mods in ends it
+     * whatever is set (see {@link #stopIfFragCastRefusedTheCustomMods}). A library with nothing to
+     * train a task on, and a task that would overwrite its own starting weights, are skipped either
+     * way: neither says anything about the options.
      *
      * @param trainLibrary the library itself, passed to FragCast unchanged
      * @param fast start the MS2 task from FragCast's small/fast Spec weights rather than the
      *             Conformer ones. Both are fine-tunable; this only decides which file it patches.
      * @return {@code before} with each fine-tuned model substituted in
-     * @throws CmdOptsFailure when a task failed with the user's options set; no later task is run
+     * @throws CmdOptsFailure when a task failed with the user's options set, or FragCast refused the
+     *                        custom mods; no later task is run
      */
     public static FragCastWeights fineTuneAll(FragCastWeights before, File trainLibrary, File dir,
                                               boolean fast) throws CmdOptsFailure {
@@ -141,6 +143,7 @@ public class FragCastTransferLearner {
                         " model can be trained on");
                 continue;
             }
+            stopIfFragCastRefusedTheCustomMods(task, outcome);
             printInfo("  " + outcome.summary());
             String reason = outcome.unusableReason();
             if (reason != null) {
@@ -177,6 +180,37 @@ public class FragCastTransferLearner {
                 "same ones, so each must be a flag the rt, im and spec fine-tunes all accept; " +
                 "the output above shows what went wrong. " + param + " is: " +
                 Constants.FragCastFineTuneCmdOpts.trim());
+    }
+
+    /**
+     * End the run when FragCast refused the modifications outside UniMod it was handed with
+     * {@code --custom-mods}, and do nothing when it did not.
+     *
+     * <p>Every task is handed the same string, and FragCast parses it before it reads the library,
+     * so the task that refused it is no different from the ones after it: each would refuse it at
+     * once. Carrying on would end as {@link #stopIfTheCmdOptsMayBeTheCause} describes - no model at
+     * all, and exit 0 - where, before MSBooster handed the string on, the same run trained models
+     * that only left the labelled precursors out. Unlike that check, this one does not guess at a
+     * cause: it acts on FragCast's own refusal ({@link FragCastFineTuneOutcome#customModsRefusal}),
+     * so a task that fails for any other reason with {@link Constants#FragCastCustomMods} set still
+     * costs only that task, as it does with the two filter parameters set.
+     */
+    private static void stopIfFragCastRefusedTheCustomMods(String task,
+                                                           FragCastFineTuneOutcome outcome)
+            throws CmdOptsFailure {
+        if (outcome.customModsRefusal == null) {
+            return;
+        }
+        //FragCast keeps the last of a repeated flag, so a --custom-mods among the user's options is
+        //the one it refused
+        String source = FragCastFineTuneCaller.cmdOpts().contains("--custom-mods")
+                ? "the --custom-mods in " + FragCastFineTuneCaller.CMD_OPTS_PARAM
+                : "--custom-mods, or the FragCastCustomMods parameter, which FragPipe fills from " +
+                  "its Custom modifications field";
+        throw new CmdOptsFailure("The FragCast " + task + " fine-tune stopped this run: FragCast " +
+                "refused the modifications outside UniMod it was handed (" +
+                outcome.customModsRefusal + "). Every task is handed the same ones, so every task " +
+                "would refuse them. They come from " + source + "; correct the entry FragCast names.");
     }
 
     /**

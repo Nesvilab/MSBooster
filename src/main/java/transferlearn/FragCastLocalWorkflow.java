@@ -24,6 +24,7 @@ import peptideptmformatting.PTMhandler;
 import utils.Print;
 
 import java.io.File;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -54,10 +55,13 @@ import static utils.Print.printInfo;
  * no hyperparameter of its own; the caller chooses where the result goes, the decoy tag by which
  * every task leaves the decoys out ({@link Constants#decoyPrefix}), which flagged precursors of the
  * library to leave out ({@link Constants#FragCastExcludeInSourceFragments} and
- * {@link Constants#FragCastMinSiteProb}) and, through {@link Constants#FragCastFineTuneCmdOpts}, any
- * FragCast flags it wants added to every task. While those flags are set, a task that fails or
- * writes no weights ends the run with exit code 1, since they are its likeliest cause (see
- * {@link FragCastTransferLearner#fineTuneAll}); the two filter parameters do not count as such.
+ * {@link Constants#FragCastMinSiteProb}), the modifications outside UniMod FragCast is to learn
+ * rather than leave out ({@code --custom-mods}, or {@link Constants#FragCastCustomMods}) and,
+ * through {@link Constants#FragCastFineTuneCmdOpts}, any FragCast flags it wants added to every
+ * task. While those flags are set, a task that fails or writes no weights ends the run with exit
+ * code 1, since they are its likeliest cause (see {@link FragCastTransferLearner#fineTuneAll}); the
+ * two filter parameters and the custom mods do not count as such. A task FragCast refused the custom
+ * mods in ends the run with exit code 1 as well, since every task would refuse them.
  */
 public class FragCastLocalWorkflow {
     /** Flags that belong to the server workflow, refused here rather than quietly ignored. */
@@ -93,6 +97,7 @@ public class FragCastLocalWorkflow {
         String library = "";
         String outputDir = "";
         String basename = "";
+        String customMods = null; //null: no --custom-mods, so the parameter file decides
 
         for (int i = 0; i < args.length; i += 2) {
             if (SERVER_FLAGS.contains(args[i])) {
@@ -115,9 +120,15 @@ public class FragCastLocalWorkflow {
                     basename = args[i + 1];
                     break;
                 case "--custom-mods":
-                    //FragCast resolves a peptide's modifications through these tables, so a mod that
-                    //is not in them reaches it as an unrecognised delta mass and its precursor is
-                    //dropped from the training library rather than learned from
+                    //What reaches FragCast is the string itself, as the --custom-mods of every task
+                    //(FragCastProcess.customModsArgs): FragCast resolves the library's delta masses
+                    //against its UniMod table and those entries alone, and drops a precursor whose
+                    //mass is in neither from the training library rather than learning from it. It
+                    //is handed on as a command-line override of FragCastCustomMods, since the
+                    //parameter file is applied after this loop (see fineTuneOnLibrary). The mod
+                    //tables are rebuilt as well, as the server-side Trainer rebuilds them, for
+                    //MSBooster's own notations of a modified peptide.
+                    customMods = args[i + 1];
                     Helpers.customModsStringToTsv(args[i + 1]);
                     PTMhandler.unimodToModMassAll = PTMhandler.makeUnimodToModMassAll(false);
                     PTMhandler.AAunimodToModMassAll = PTMhandler.makeUnimodToModMassAll(true);
@@ -142,19 +153,21 @@ public class FragCastLocalWorkflow {
         }
 
         printInfo(versionNumber + " FragCast Local Transfer Learning");
-        fineTuneOnLibrary(params, library, outputDir, basename);
+        fineTuneOnLibrary(params, library, outputDir, basename, customMods);
     }
 
     /**
      * The library path: fine-tune on a library the caller already has and stop. Nothing is rescored,
      * because a library carries no pin files - the output is the models, and their paths are printed
      * so a later run can name them.
+     *
+     * @param customMods what {@code --custom-mods} named, or {@code null} when it was not given
+     *                   (see {@link #paramsArgs})
      */
-    static void fineTuneOnLibrary(String params, String library,
-                                  String outputDir, String basename) throws Exception {
+    static void fineTuneOnLibrary(String params, String library, String outputDir, String basename,
+                                  String customMods) throws Exception {
         HashMap<String, String> paramsMap = new HashMap<>();
-        ParameterUtils.processCommandLineInputs(
-                new String[] {"--paramsList", params, "--requirePinMzml", "false"}, paramsMap);
+        ParameterUtils.processCommandLineInputs(paramsArgs(params, customMods), paramsMap);
         ParameterUtils.updateConstants(paramsMap);
 
         if (Constants.FragCast == null || Constants.FragCast.isEmpty()) {
@@ -193,7 +206,7 @@ public class FragCastLocalWorkflow {
                     FragCastModels.usesFastSpecModel(Constants.spectraModel));
         } catch (FragCastTransferLearner.CmdOptsFailure e) {
             //a failure, not "no model was produced": the caller asked for training the options
-            //describe, and exiting 0 would report that it got it
+            //or the custom mods describe, and exiting 0 would report that it got it
             Print.printError(e.getMessage());
             System.exit(1);
             return;
@@ -228,6 +241,24 @@ public class FragCastLocalWorkflow {
             report("FragCastSpecOnnx", accepted.specOnnx, before.specOnnx);
         }
         System.exit(0);
+    }
+
+    /**
+     * The arguments the parameters are initialised from: the parameter file, then what this command
+     * line names. The file is applied the moment {@code processCommandLineInputs} reads
+     * {@code --paramsList}, and whatever follows it wins, so {@code --custom-mods} is passed as
+     * {@code --FragCastCustomMods} after it rather than assigned to {@link Constants} beforehand: a
+     * {@code FragCastCustomMods =} line in the file, empty or not, would otherwise undo it, and every
+     * task would be handed the file's value instead (see {@link FragCastPredictor#addCustomMods}).
+     *
+     * @param customMods what {@code --custom-mods} named, or {@code null} when it was not given,
+     *                   which leaves the file's own value standing
+     */
+    static String[] paramsArgs(String params, String customMods) {
+        List<String> args = new ArrayList<>(Arrays.asList(
+                "--paramsList", params, "--requirePinMzml", "false"));
+        FragCastPredictor.addCustomMods(args, customMods);
+        return args.toArray(new String[0]);
     }
 
     /**

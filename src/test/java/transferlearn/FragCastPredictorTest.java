@@ -287,7 +287,7 @@ public class FragCastPredictorTest {
                 tmp.toAbsolutePath().toString().replace("\\", "/"));
         String zip = tmp.resolve("finetuned.zip").toAbsolutePath().toString();
 
-        applyAsPredictorWould(FragCastPredictor.peptideListArgs(params.getAbsolutePath(), "1", zip, "DECOY_"));
+        applyAsPredictorWould(FragCastPredictor.peptideListArgs(params.getAbsolutePath(), "1", zip, "DECOY_", null));
 
         assertEquals(zip, allconstants.Constants.FragCastModelZip);
         assertEquals("DECOY_", allconstants.Constants.decoyPrefix);
@@ -300,7 +300,7 @@ public class FragCastPredictorTest {
                 "outputDirectory = " + tmp.toAbsolutePath().toString().replace("\\", "/"));
         String zip = tmp.resolve("finetuned.zip").toAbsolutePath().toString();
 
-        applyAsPredictorWould(FragCastPredictor.pinPathArgs(params.getAbsolutePath(), "0", zip, "DECOY_", false));
+        applyAsPredictorWould(FragCastPredictor.pinPathArgs(params.getAbsolutePath(), "0", zip, "DECOY_", null, false));
 
         assertEquals(zip, allconstants.Constants.FragCastModelZip);
         assertEquals(allconstants.FragCastModels.CONFORMER, allconstants.Constants.spectraModel);
@@ -342,7 +342,7 @@ public class FragCastPredictorTest {
         File params = paramsFileNaming("spectraModel = " + allconstants.FragCastModels.FAST,
                 "outputDirectory = " + tmp.toAbsolutePath().toString().replace("\\", "/"));
 
-        applyAsPredictorWould(FragCastPredictor.pinPathArgs(params.getAbsolutePath(), "0", "", "rev_", true));
+        applyAsPredictorWould(FragCastPredictor.pinPathArgs(params.getAbsolutePath(), "0", "", "rev_", null, true));
 
         assertEquals(allconstants.FragCastModels.FAST, allconstants.Constants.spectraModel);
         assertEquals(allconstants.FragCastModels.CONFORMER, allconstants.Constants.rtModel);
@@ -357,7 +357,7 @@ public class FragCastPredictorTest {
         File params = paramsFileNaming("FragCastModelZip = /from/the/file.zip",
                 "outputDirectory = " + tmp.toAbsolutePath().toString().replace("\\", "/"));
 
-        applyAsPredictorWould(FragCastPredictor.peptideListArgs(params.getAbsolutePath(), "1", "", "rev_"));
+        applyAsPredictorWould(FragCastPredictor.peptideListArgs(params.getAbsolutePath(), "1", "", "rev_", null));
 
         assertEquals("/from/the/file.zip", allconstants.Constants.FragCastModelZip);
     }
@@ -372,11 +372,11 @@ public class FragCastPredictorTest {
                 "outputDirectory = " + tmp.toAbsolutePath().toString().replace("\\", "/"));
 
         allconstants.Constants.FragCastLicense = "";
-        applyAsPredictorWould(FragCastPredictor.peptideListArgs(params.getAbsolutePath(), "1", "", "rev_"));
+        applyAsPredictorWould(FragCastPredictor.peptideListArgs(params.getAbsolutePath(), "1", "", "rev_", null));
         assertEquals(license, allconstants.Constants.FragCastLicense);
 
         allconstants.Constants.FragCastLicense = "";
-        applyAsPredictorWould(FragCastPredictor.pinPathArgs(params.getAbsolutePath(), "0", "", "rev_", false));
+        applyAsPredictorWould(FragCastPredictor.pinPathArgs(params.getAbsolutePath(), "0", "", "rev_", null, false));
         assertEquals(license, allconstants.Constants.FragCastLicense);
     }
 
@@ -391,12 +391,12 @@ public class FragCastPredictorTest {
                 "outputDirectory = " + tmp.toAbsolutePath().toString().replace("\\", "/"));
 
         allconstants.Constants.FragCastLibraryCmdOpts = "";
-        applyAsPredictorWould(FragCastPredictor.peptideListArgs(params.getAbsolutePath(), "1", "", "rev_"));
+        applyAsPredictorWould(FragCastPredictor.peptideListArgs(params.getAbsolutePath(), "1", "", "rev_", null));
         assertEquals(opts, allconstants.Constants.FragCastLibraryCmdOpts);
         assertEquals(expected, modelcallers.FragCastModelCaller.libraryCmdOpts());
 
         allconstants.Constants.FragCastLibraryCmdOpts = "";
-        applyAsPredictorWould(FragCastPredictor.pinPathArgs(params.getAbsolutePath(), "0", "", "rev_", false));
+        applyAsPredictorWould(FragCastPredictor.pinPathArgs(params.getAbsolutePath(), "0", "", "rev_", null, false));
         assertEquals(opts, allconstants.Constants.FragCastLibraryCmdOpts);
         assertEquals(expected, modelcallers.FragCastModelCaller.libraryCmdOpts());
     }
@@ -428,6 +428,95 @@ public class FragCastPredictorTest {
             java.util.Locale.setDefault(locale);
         }
         assertTrue(old.isFile(), "last run's library was deleted before the run stopped");
+    }
+
+    // --- custom modifications reach FragCast, and the flag beats the parameter file ------------
+
+    /**
+     * The Custom modifications field of the report that found them missing: a light and a heavy
+     * biotin label on cysteine, neither in UniMod, the heavy one written with its deuterium.
+     */
+    static final String BIOTIN_LABELS = "BiotinTagL@C,C(21)H(33)N(7)O(3)S(1),,463.23657;" +
+            "BiotinTagH@C,C(21)H(27)2H(6)N(7)O(3)S(1),,469.27423";
+
+    // FragPipe names its custom mods with --custom-mods and writes a parameter file of its own, whose
+    // FragCastCustomMods line may be empty or say something else. That file is applied after this
+    // command line is read, so the flag is handed on as an override to survive it - on both paths, the
+    // pin path's MainClass run included, after which the library is predicted from what that run
+    // left in Constants.
+    @Test
+    public void theCustomModsFlagOutranksTheParameterFileOnBothPaths() throws Exception {
+        String outputDirectory = "outputDirectory = " + tmp.toAbsolutePath().toString().replace("\\", "/");
+        List<String> expected = Arrays.asList("--custom-mods", BIOTIN_LABELS);
+        for (String fileLine : new String[] {"FragCastCustomMods =", "FragCastCustomMods = Other@K,C(1),,12.0"}) {
+            File params = paramsFileNaming(fileLine, outputDirectory);
+
+            allconstants.Constants.FragCastCustomMods = "";
+            applyAsPredictorWould(FragCastPredictor.peptideListArgs(params.getAbsolutePath(), "1", "", "rev_",
+                    BIOTIN_LABELS));
+            assertEquals(BIOTIN_LABELS, allconstants.Constants.FragCastCustomMods, fileLine);
+            assertEquals(expected, modelcallers.FragCastProcess.customModsArgs(), fileLine);
+
+            allconstants.Constants.FragCastCustomMods = "";
+            applyAsPredictorWould(FragCastPredictor.pinPathArgs(params.getAbsolutePath(), "0", "", "rev_",
+                    BIOTIN_LABELS, false));
+            assertEquals(BIOTIN_LABELS, allconstants.Constants.FragCastCustomMods, fileLine);
+            assertEquals(expected, modelcallers.FragCastProcess.customModsArgs(), fileLine);
+        }
+    }
+
+    // Without the flag the file's line stands, which is how a caller with no --custom-mods can still
+    // name them. A flag given empty is still given, and says there are none.
+    @Test
+    public void withoutTheFlagTheParameterFilesCustomModsStand() throws Exception {
+        File params = paramsFileNaming("FragCastCustomMods = " + BIOTIN_LABELS,
+                "outputDirectory = " + tmp.toAbsolutePath().toString().replace("\\", "/"));
+
+        allconstants.Constants.FragCastCustomMods = "";
+        applyAsPredictorWould(FragCastPredictor.peptideListArgs(params.getAbsolutePath(), "1", "", "rev_", null));
+        assertEquals(BIOTIN_LABELS, allconstants.Constants.FragCastCustomMods);
+
+        allconstants.Constants.FragCastCustomMods = "";
+        applyAsPredictorWould(FragCastPredictor.pinPathArgs(params.getAbsolutePath(), "0", "", "rev_", null, false));
+        assertEquals(BIOTIN_LABELS, allconstants.Constants.FragCastCustomMods);
+
+        applyAsPredictorWould(FragCastPredictor.peptideListArgs(params.getAbsolutePath(), "1", "", "rev_", ""));
+        assertEquals("", allconstants.Constants.FragCastCustomMods);
+        assertTrue(modelcallers.FragCastProcess.customModsArgs().isEmpty());
+    }
+
+    // What was broken: the flag was read into MSBooster's own modification tables and never reached
+    // FragCast. Run the way FragPipe runs it, with a parameter file whose line is empty, the flag is
+    // what FragCast is started with. The FragCast named here does not exist, so the run ends where it
+    // tries to start it; the custom mods' isotope composition is passed over by MSBooster's own
+    // reading of them on the way.
+    @Test
+    public void theCustomModsFlagIsWhatTheLibraryPredictionIsStartedWith() throws Exception {
+        File list = peptideList("PEPC[463.2366]TIDEK2", "PEPC[469.2742]TIDEK2");
+        File out = tmp.resolve("out").toFile();
+        File params = paramsFileNaming("FragCast = " + tmp.resolve("no-such-fragcast"),
+                "outputDirectory = " + tmp.toAbsolutePath().toString().replace("\\", "/"),
+                "FragCastCustomMods =");
+
+        //main installs both for the whole JVM, and the flag rebuilds the modification tables
+        Thread.UncaughtExceptionHandler handler = Thread.getDefaultUncaughtExceptionHandler();
+        java.util.Locale locale = java.util.Locale.getDefault();
+        try (testutils.PtmTables tables = testutils.PtmTables.take();
+             ExitTrap trap = ExitTrap.install()) {
+            java.io.IOException e = assertThrows(java.io.IOException.class,
+                    () -> FragCastPredictor.main(new String[] {"--paramsList", params.getPath(),
+                            "--peptide-list-to-predict", list.getPath(),
+                            "--output-dir", out.getPath(), "--basename", "lib",
+                            "--custom-mods", BIOTIN_LABELS}));
+            assertTrue(e.getMessage().contains("no-such-fragcast"),
+                    "the run did not get as far as starting FragCast: " + e.getMessage());
+            assertEquals(BIOTIN_LABELS, allconstants.Constants.FragCastCustomMods);
+            assertEquals(Arrays.asList("--custom-mods", BIOTIN_LABELS),
+                    modelcallers.FragCastProcess.customModsArgs());
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(handler);
+            java.util.Locale.setDefault(locale);
+        }
     }
 
     @Test

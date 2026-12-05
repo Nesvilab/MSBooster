@@ -46,6 +46,7 @@ public class FragCastTransferLearnerTest {
     private String modelDirBefore;
     private Boolean excludeIsfBefore;
     private Double minSiteProbBefore;
+    private String customModsBefore;
 
     @TempDir
     Path tmp;
@@ -56,6 +57,7 @@ public class FragCastTransferLearnerTest {
         modelDirBefore = Constants.FragCastModelDir;
         excludeIsfBefore = Constants.FragCastExcludeInSourceFragments;
         minSiteProbBefore = Constants.FragCastMinSiteProb;
+        customModsBefore = Constants.FragCastCustomMods;
         //named outright, so the starting weights do not depend on where a FragCast happens to sit
         Constants.FragCastModelDir = tmp.resolve("models").toString();
     }
@@ -66,6 +68,7 @@ public class FragCastTransferLearnerTest {
         Constants.FragCastModelDir = modelDirBefore;
         Constants.FragCastExcludeInSourceFragments = excludeIsfBefore;
         Constants.FragCastMinSiteProb = minSiteProbBefore;
+        Constants.FragCastCustomMods = customModsBefore;
     }
 
     // The bundle is the product; the loose ONNX files are what went into it. Deleting a file the
@@ -279,5 +282,73 @@ public class FragCastTransferLearnerTest {
 
         assertEquals(List.of("im", "spec"), fake.ran);
         assertEquals(saved("rt").getPath(), accepted.forTask("rt"));
+    }
+
+    // --- custom modifications FragCast refuses ----------------------------------------------------
+
+    /** The heavy biotin label of the bug report, as FragPipe's Custom modifications field held it. */
+    private static final String ISOTOPE_LABEL =
+            "BiotinTagH@C,C(21)H(27)2H(6)N(7)O(3)S(1),,469.27423";
+
+    /** What FragCast 0.7.0 prints, and exits 1 with, before training anything on that label. */
+    private static final String ISOTOPE_REFUSAL = "--custom-mods: custom mod 'BiotinTagH@C': " +
+            "composition: expected an element symbol at '2H(6)N(7)O(3)S(1)'";
+
+    private static FragCastTransferLearner.Trainer refusesTheCustomMods() {
+        return job -> FragCastFineTuneOutcome.parse(job.task, 1, job.saveOnnx,
+                List.of("[2026-12-04 21:27:47 INFO] FragCast v0.7.0", "error: " + ISOTOPE_REFUSAL));
+    }
+
+    // Every task is handed the same --custom-mods, and FragCast refuses it before training anything,
+    // so the first refusal is every task's. Carrying on would end the way a run with no model ends,
+    // in exit 0 - where before the string reached FragCast, the same run trained models that only
+    // left the labelled precursors out. The run stops, with no options of the user's own set, and
+    // says what FragCast refused and where the string comes from.
+    @Test
+    public void aTaskThatRefusedTheCustomModsStopsTheRunAndSaysWhy() {
+        Constants.FragCastFineTuneCmdOpts = "";
+        Constants.FragCastCustomMods = ISOTOPE_LABEL;
+        FakeFragCast fake = new FakeFragCast("rt", refusesTheCustomMods());
+        FragCastTransferLearner.CmdOptsFailure e = assertThrows(
+                FragCastTransferLearner.CmdOptsFailure.class,
+                () -> fineTuneAll(FragCastWeights.base(), fake));
+
+        assertEquals(List.of("rt"), fake.ran, "a task ran after FragCast refused the custom mods");
+        String message = e.getMessage();
+        assertTrue(message.contains("FragCast rt fine-tune"), message);
+        assertTrue(message.contains(ISOTOPE_REFUSAL), "FragCast's reason was not repeated: " + message);
+        assertTrue(message.contains("FragCastCustomMods") && message.contains("--custom-mods"), message);
+        assertFalse(message.contains("FragCastFineTuneCmdOpts"), "blamed options nobody set: " + message);
+    }
+
+    // FragCast keeps the last of a repeated flag, so with a --custom-mods in the user's options, those
+    // are what it refused, and the message names them instead.
+    @Test
+    public void aRefusedCustomModsOfTheUsersOwnIsNamedAsTheirs() {
+        Constants.FragCastCustomMods = "";
+        Constants.FragCastFineTuneCmdOpts = "--custom-mods " + ISOTOPE_LABEL;
+        String message = assertThrows(FragCastTransferLearner.CmdOptsFailure.class,
+                () -> fineTuneAll(FragCastWeights.base(), new FakeFragCast("im", refusesTheCustomMods())))
+                .getMessage();
+        assertTrue(message.contains(ISOTOPE_REFUSAL), message);
+        assertTrue(message.contains("FragCastFineTuneCmdOpts"), message);
+    }
+
+    // The stop acts on FragCast's refusal, not on the custom mods being set: a task that fails for any
+    // other reason with them set still costs only that task, as it did before they reached FragCast.
+    @Test
+    public void withCustomModsATaskThatFailedForAnotherReasonCostsOnlyThatTask() throws Exception {
+        Constants.FragCastFineTuneCmdOpts = "";
+        Constants.FragCastCustomMods = ISOTOPE_LABEL;
+        for (FragCastTransferLearner.Trainer failure : List.<FragCastTransferLearner.Trainer>of(
+                FragCastTransferLearnerTest::cannotStart, exitsWith(2),
+                FragCastTransferLearnerTest::wroteNothing)) {
+            FakeFragCast fake = new FakeFragCast("im", failure);
+            FragCastWeights accepted = fineTuneAll(FragCastWeights.base(), fake);
+
+            assertEquals(List.of(FragCastWeights.TASKS), fake.ran, "a failed task stopped the others");
+            assertEquals("", accepted.forTask("im"));
+            assertEquals(saved("spec").getAbsolutePath(), accepted.forTask("spec"));
+        }
     }
 }

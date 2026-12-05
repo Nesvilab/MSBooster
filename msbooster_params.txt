@@ -66,6 +66,15 @@ fragCastTopN = 20                                # build-library: top-N fragment
 fragCastMinFragMz = 200.0                        # build-library: drop fragments below this m/z
 fragCastMinRelIntensity = 0.01                   # build-library: drop fragments below this relative intensity
 fragCastMinFragSize = 2                          # build-library: minimum fragment length in residues
+# Modifications outside UniMod, as FragPipe's Custom modifications field writes
+# them: ';'-separated entries, each name@site,composition,loss_composition,mass
+# (the loss may be blank), e.g. BiotinTagL@C,C(21)H(33)N(7)O(3)S(1),,463.23657.
+# Passed to every FragCast call - library prediction, rescoring and each
+# fine-tune - as --custom-mods; without them FragCast predicts a residue whose
+# mass it cannot resolve as unmodified. FragCast reads the string. The
+# --custom-mods flag of FragCastPredictor and FragCastLocalWorkflow wins over
+# this line. A # cannot be part of it.
+FragCastCustomMods =
 DiaNN = null                                     # path to the DIA-NN executable (only when spectraModel/rtModel/imModel = DIA-NN)
 
 ############################################################

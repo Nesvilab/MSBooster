@@ -75,6 +75,10 @@ public class FragCastFineTuneOutcome {
     //fine-tune that wrote its weights as one that wrote none
     private static final Pattern EXPORT_PLAIN =
             Pattern.compile("^Wrote fine-tuned (?:FAST )?model -> (.*)$");
+    //FragCast's one fatal-exit line is "error: <message>" on stderr, which reaches this parser merged
+    //into the output; main.rs starts the message of a --custom-mods it could not parse with the flag
+    private static final Pattern CUSTOM_MODS_REFUSED =
+            Pattern.compile("^error: (--custom-mods: .*)$");
 
     /**
      * FragCast's exit code for "this library carries nothing this task can be trained on" - a
@@ -112,11 +116,20 @@ public class FragCastFineTuneOutcome {
     /** Did the export line state the standardization? Only then are the two above real numbers. */
     public final boolean denormalizedExport;
     public final boolean exported;
+    /**
+     * Why FragCast refused the modifications it was handed with {@code --custom-mods}, as it said it
+     * ({@code --custom-mods: custom mod 'X@C': composition: ...}), or {@code null} when it refused
+     * none. FragCast parses the flag before it reads the library and exits 1 at the first entry it
+     * cannot parse, so a task that refused it did no work at all - and every task handed the same
+     * string refuses it the same way, which is what
+     * {@link mainsteps.FragCastTransferLearner#fineTuneAll} stops the run over.
+     */
+    public final String customModsRefusal;
 
     FragCastFineTuneOutcome(String task, int exitCode, File savedOnnx, int trainCount, int evalCount,
                             double baselineMetric, double finalMetric, double baselineMae,
                             double finalMae, String maeUnit, double labelMean, double labelSd,
-                            boolean denormalizedExport, boolean exported) {
+                            boolean denormalizedExport, boolean exported, String customModsRefusal) {
         this.task = task;
         this.exitCode = exitCode;
         this.savedOnnx = savedOnnx;
@@ -131,6 +144,7 @@ public class FragCastFineTuneOutcome {
         this.labelSd = labelSd;
         this.denormalizedExport = denormalizedExport;
         this.exported = exported;
+        this.customModsRefusal = customModsRefusal;
     }
 
     /**
@@ -160,11 +174,17 @@ public class FragCastFineTuneOutcome {
         double labelSd = Double.NaN;
         boolean denormalizedExport = false;
         boolean exported = false;
+        String customModsRefusal = null;
 
         for (String raw : output) {
             String line = LOG_PREFIX.matcher(raw).replaceFirst("").trim();
 
-            Matcher m = RT_COUNTS.matcher(line);
+            Matcher m = CUSTOM_MODS_REFUSED.matcher(line);
+            if (m.find()) {
+                customModsRefusal = m.group(1);
+                continue;
+            }
+            m = RT_COUNTS.matcher(line);
             if (m.find()) {
                 trainCount = Integer.parseInt(m.group(1));
                 evalCount = Integer.parseInt(m.group(2));
@@ -218,9 +238,10 @@ public class FragCastFineTuneOutcome {
                 exported = true;
             }
         }
+        //a refusal ends the process, so a run that exited 0 refused nothing, whatever it printed
         return new FragCastFineTuneOutcome(task, exitCode, savedOnnx, trainCount, evalCount,
                 baselineMetric, finalMetric, baselineMae, finalMae, maeUnit, labelMean, labelSd,
-                denormalizedExport, exported);
+                denormalizedExport, exported, exitCode != 0 ? customModsRefusal : null);
     }
 
     /**

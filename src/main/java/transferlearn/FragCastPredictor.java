@@ -133,6 +133,7 @@ public class FragCastPredictor {
         String decoyTag = "rev_";
         int minCharge = 2;
         int maxCharge = 3;
+        String customMods = null; //null: no --custom-mods, so the parameter file decides
         final MetaFile meta = new MetaFile();
         final PrecursorMzRange mzRange = new PrecursorMzRange();
 
@@ -203,9 +204,15 @@ public class FragCastPredictor {
                     }
                     break;
                 case "--custom-mods":
-                    //the mod tables are rebuilt, not just written out: getBase below resolves a
-                    //peptide's modifications through them, so a custom mod absent from them would
-                    //reach FragCast as an unrecognised delta mass
+                    //What reaches FragCast is the string itself, as its own --custom-mods
+                    //(FragCastProcess.customModsArgs): FragCast resolves a peptide's delta masses
+                    //against its UniMod table and those entries alone, and a mass in neither is
+                    //predicted as an unmodified residue. It is handed on as a command-line override
+                    //of FragCastCustomMods, like everything else this command line names, since the
+                    //parameter file is applied after this loop (see createInputFiles). The mod
+                    //tables are rebuilt as well, as the server-side Predictor rebuilds them, for
+                    //MSBooster's own notations of a modified peptide.
+                    customMods = args[i + 1];
                     Helpers.customModsStringToTsv(args[i + 1]);
                     PTMhandler.unimodToModMassAll = PTMhandler.makeUnimodToModMassAll(false);
                     PTMhandler.AAunimodToModMassAll = PTMhandler.makeUnimodToModMassAll(true);
@@ -269,7 +276,7 @@ public class FragCastPredictor {
         //simply be undone: the shipped template carries an empty "FragCastModelZip =" line, and an
         //empty value is a value.
         final File inputFile = createInputFiles(peptideList, params, keepDecoys, model, decoyTag,
-                minCharge, maxCharge, mzRange, fastRequested);
+                customMods, minCharge, maxCharge, mzRange, fastRequested);
         if (mzRange.leftNothing()) {
             printError("No precursor of " + peptideList + " is inside the precursor m/z range " +
                     mzRange.describe() + ", so there is nothing to predict.");
@@ -374,16 +381,20 @@ public class FragCastPredictor {
      * to collect them and stop, exactly as the server path asks it to.
      */
     private static File createInputFiles(String peptideList, String params, String keepDecoys,
-                                           String model, String decoyTag, int minCharge, int maxCharge,
+                                           String model, String decoyTag, String customMods,
+                                           int minCharge, int maxCharge,
                                            PrecursorMzRange mzRange, boolean fast)
             throws Exception {
         if (peptideList.isEmpty()) {
-            MainClass.main(pinPathArgs(params, keepDecoys, model, decoyTag, fast));
+            //MainClass only writes the input here and returns; the library is predicted by main
+            //afterwards, from the Constants this run leaves - FragCastCustomMods among them
+            MainClass.main(pinPathArgs(params, keepDecoys, model, decoyTag, customMods, fast));
             return new File(Constants.spectraRTPrefix + ".tsv");
         }
 
         final HashMap<String, String> paramsMap = new HashMap<>();
-        ParameterUtils.processCommandLineInputs(peptideListArgs(params, keepDecoys, model, decoyTag), paramsMap);
+        ParameterUtils.processCommandLineInputs(
+                peptideListArgs(params, keepDecoys, model, decoyTag, customMods), paramsMap);
         ParameterUtils.updateConstants(paramsMap);
         FragCastModelBundle.applyToConstants();
 
@@ -399,9 +410,13 @@ public class FragCastPredictor {
      * {@code processCommandLineInputs} reads {@code --paramsList}. Whatever follows it wins, which is
      * why they are passed rather than assigned to {@link Constants} beforehand: the shipped template
      * carries an empty {@code FragCastModelZip =} line, and an empty value is a value.
+     *
+     * @param customMods what {@code --custom-mods} named, handed on as
+     *                   {@link Constants#FragCastCustomMods}; {@code null} when it was not given,
+     *                   which leaves the parameter file's own value standing
      */
     static String[] pinPathArgs(String params, String keepDecoys, String model, String decoyTag,
-                                boolean fast) {
+                                String customMods, boolean fast) {
         //The collection run must be told a FragCast model whatever the file names, but which Spec
         //variant only matters to the prediction that follows - so the file's own fast choice is
         //forwarded rather than flattened to the Conformer, keeping Constants.spectraModel saying
@@ -416,6 +431,7 @@ public class FragCastPredictor {
                 "--rtModel", FragCastModels.CONFORMER,
                 "--imModel", FragCastModels.CONFORMER));
         addModelZip(args, model);
+        addCustomMods(args, customMods);
         return args.toArray(new String[0]);
     }
 
@@ -439,14 +455,18 @@ public class FragCastPredictor {
      * forwarded so {@code Constants.keepDecoys} says what this command line asked: the prediction
      * derives FragCast's {@code --keep-decoys} flag from it, which is what decides whether the
      * list's {@code is_decoy} rows reach the library.
+     *
+     * @param customMods as for {@link #pinPathArgs}
      */
-    static String[] peptideListArgs(String params, String keepDecoys, String model, String decoyTag) {
+    static String[] peptideListArgs(String params, String keepDecoys, String model, String decoyTag,
+                                    String customMods) {
         final List<String> args = new ArrayList<>(Arrays.asList(
                 "--paramsList", params,
                 "--keepDecoys", keepDecoys,
                 "--requirePinMzml", "false",
                 "--decoyPrefix", decoyTag));
         addModelZip(args, model);
+        addCustomMods(args, customMods);
         return args.toArray(new String[0]);
     }
 
@@ -474,6 +494,26 @@ public class FragCastPredictor {
         if (!model.isEmpty()) {
             args.add("--FragCastModelZip");
             args.add(model);
+        }
+    }
+
+    /** The parameter {@code --custom-mods} is handed on as. */
+    static final String CUSTOM_MODS_PARAM = "FragCastCustomMods";
+
+    /**
+     * Name the custom modifications whenever {@code --custom-mods} was given, as
+     * {@code --FragCastCustomMods}, so they outrank the parameter file's line - FragPipe names them
+     * on the command line, and the file it writes may well carry an empty one. Unlike a bundle, a
+     * given value is passed even when it is empty: the flag was given, and it says there are none.
+     * When it was not given, nothing is added and the file's value stands, which is how a run
+     * without the flag can still hand FragCast custom mods. FragCast is the one that parses the
+     * string, so it is passed exactly as it came. {@link FragCastLocalWorkflow} names them the same
+     * way.
+     */
+    static void addCustomMods(List<String> args, String customMods) {
+        if (customMods != null) {
+            args.add("--" + CUSTOM_MODS_PARAM);
+            args.add(customMods);
         }
     }
 

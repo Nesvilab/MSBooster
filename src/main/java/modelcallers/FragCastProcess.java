@@ -25,6 +25,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 import static utils.Print.printError;
 import static utils.Print.printInfo;
@@ -100,6 +101,13 @@ public class FragCastProcess {
             "SPEC_DUMP_SA", "SPEC_DUMP_BASELINE", "SPEC_DUMP_FINAL",
             "FAST_SPEC_ONNX", "FAST_SPEC_FIXTURE");
 
+    /**
+     * How FragCast's one fatal-exit line ({@code error: <message>} on stderr) starts when the
+     * {@code --custom-mods} it was handed could not be parsed: main.rs puts the flag in front of the
+     * message. {@link FragCastFineTuneOutcome} reads the same prefix.
+     */
+    static final String CUSTOM_MODS_REFUSAL = "error: --custom-mods: ";
+
     /** The outcome of one FragCast invocation: its exit code and everything it printed. */
     public static class Result {
         public final int exitCode;
@@ -125,12 +133,23 @@ public class FragCastProcess {
          * <p>The allocation failure is read off what FragCast printed rather than off the code alone,
          * because {@code 0xC0000409} is Rust's abort for any panic that cannot unwind - the message
          * is what separates "out of memory" from the rest of them.
+         *
+         * <p>A {@code --custom-mods} FragCast refused is read off its {@code error:} line too. The
+         * line names the entry FragCast could not read but not where the string came from, which is
+         * a parameter of MSBooster's that FragPipe fills from a field on another tab.
          */
         public String diagnosis() {
             if (succeeded()) {
                 return "";
             }
             for (String line : output) {
+                if (line.startsWith(CUSTOM_MODS_REFUSAL)) {
+                    return "FragCast refused the modifications outside UniMod it was handed (" +
+                            line.substring("error: ".length()) + "). They come from --custom-mods, " +
+                            "or the FragCastCustomMods parameter, which FragPipe fills from its Custom " +
+                            "modifications field, unless FragCast options of your own carry a " +
+                            "--custom-mods; correct the entry FragCast names.";
+                }
                 if (line.contains("memory allocation of") && line.contains("failed")) {
                     return "FragCast ran out of memory. A library is held whole until it is written, " +
                             "so the peptide list is the thing to cut: narrow the charge range, or " +
@@ -179,6 +198,63 @@ public class FragCastProcess {
     }
 
     /**
+     * {@code --custom-mods <spec>} with {@link Constants#FragCastCustomMods}, trimmed, or nothing
+     * when it is blank.
+     *
+     * <p>FragCast resolves each inline {@code [mass]} of a peptide against the modifications it is
+     * handed here first and its own UniMod table second. A mass found in neither has no composition,
+     * so FragCast featurizes the residue as unmodified - still using the mass for m/z - and leaves a
+     * training precursor carrying it out of a fine-tune, so a label outside UniMod is never learned.
+     * Every FragCast task reads the flag before it featurizes anything, so both command
+     * builders hand it on: the library prediction and rescoring through
+     * {@link FragCastModelCaller#buildCommand}, each fine-tune through
+     * {@link FragCastFineTuneCaller#buildCommand}. Each puts it after MSBooster's own flags and before
+     * the user's options, so FragCast, which takes the last value of a repeated flag, lets a
+     * {@code --custom-mods} of the user's own override it.
+     *
+     * <p>The string is FragPipe's: {@code ;}-separated entries, each
+     * {@code name@site,composition,loss_composition,mass}. MSBooster does not parse it, so whatever
+     * FragCast accepts in it - and refuses - is FragCast's to say. A blank value hands FragCast the
+     * command line it always had, so a FragCast that predates the flag still runs.
+     */
+    public static List<String> customModsArgs() {
+        String mods = Constants.FragCastCustomMods;
+        if (mods == null || mods.trim().isEmpty()) {
+            return Collections.emptyList();
+        }
+        return Arrays.asList("--custom-mods", mods.trim());
+    }
+
+    //an argument a shell reads as one word as it stands; anything else - a space, the parentheses
+    //and semicolons of a --custom-mods string, a comma PowerShell would make a list of, an empty
+    //decoy tag - is quoted when the command is printed
+    private static final Pattern PLAIN_ARGUMENT = Pattern.compile("[A-Za-z0-9_./\\\\:=+@%-]+");
+
+    /**
+     * A FragCast command line as text a person can paste into a shell: the arguments joined by
+     * spaces, each one that is empty or holds a character a shell would split on or interpret
+     * wrapped in double quotes. Double quotes are what cmd, PowerShell and a POSIX shell all read as
+     * one argument for what these commands hold - paths with spaces in them, and the {@code ( ) ; ,}
+     * that every {@code --custom-mods} string carries, which joined as they stand made the command
+     * MSBooster asks a user to run a syntax error. For printing only: the process itself is started
+     * from the list, argument by argument.
+     */
+    public static String displayCommand(List<String> command) {
+        StringBuilder line = new StringBuilder();
+        for (String arg : command) {
+            if (line.length() > 0) {
+                line.append(' ');
+            }
+            if (PLAIN_ARGUMENT.matcher(arg).matches()) {
+                line.append(arg);
+            } else {
+                line.append('"').append(arg.replace("\"", "\\\"")).append('"');
+            }
+        }
+        return line.toString();
+    }
+
+    /**
      * Run FragCast to completion.
      *
      * @param command the full command line, {@code command.get(0)} being the executable
@@ -203,7 +279,7 @@ public class FragCastProcess {
         }
 
         if (verbose) {
-            printInfo(String.join(" ", command));
+            printInfo(displayCommand(command));
         }
         builder.redirectErrorStream(true);
         Process process = builder.start();

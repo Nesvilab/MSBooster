@@ -34,12 +34,17 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import allconstants.Constants;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import peptideptmformatting.PTMhandler;
+import testutils.PtmTables;
 
 // The gene map answers two different lookups, and only one of them asks about a whole protein
 // group: the librarytsv join matches ProteinId, which the server writes as the whole group and
@@ -451,5 +456,35 @@ public class HelpersTest {
     public void aPeptideChunksCsvIsNamedBesideTheParquetItBecomes(@TempDir Path dir) throws Exception {
         assertEquals(dir.toAbsolutePath().resolve("spectraRT0.apd.csv"),
                 Helpers.apdCsvOf(dir.resolve("spectraRT0").toString()));
+    }
+
+    // FragPipe's custom-modification string becomes the TSV MSBooster's modification tables read, and
+    // they read only the name and the mass. A composition with an isotope (2H(6)) is copied as it
+    // stands, a comma after the mass - the example of FragPipe's tooltip ends with one - only adds an
+    // empty column after it, and an empty or blank entry is skipped rather than written as a line
+    // with no mass column, which ended the run.
+    @Test
+    public void everyCustomModReadsBackWithItsMass() throws Exception {
+        try (PtmTables tables = PtmTables.take()) {
+            Helpers.customModsStringToTsv(" BiotinTagL@C,C(21)H(33)N(7)O(3)S(1),,463.23657;;" +
+                    "BiotinTagH@C,C(21)H(27)2H(6)N(7)O(3)S(1),,469.27423; ;" +
+                    "Glycan@N,C(88)H(146)N(2)O(70),,2026.68700;MyPTM@A,H(2)O(2)S(2),H(1)O(1),97.94962,");
+
+            List<String> lines = Files.readAllLines(Paths.get(Constants.additionalModsFile));
+            assertEquals(Arrays.asList("mod_name\tcomposition\tmodloss_composition\tmod_mass",
+                    "BiotinTagL@C\tC(21)H(33)N(7)O(3)S(1)\t\t463.23657",
+                    "BiotinTagH@C\tC(21)H(27)2H(6)N(7)O(3)S(1)\t\t469.27423",
+                    "Glycan@N\tC(88)H(146)N(2)O(70)\t\t2026.68700",
+                    "MyPTM@A\tH(2)O(2)S(2)\tH(1)O(1)\t97.94962\t"), lines);
+
+            Map<String, Double> byResidue = PTMhandler.makeUnimodToModMassAll(true);
+            assertEquals(463.23657, byResidue.get("CBiotinTagL"), 1e-9);
+            assertEquals(469.27423, byResidue.get("CBiotinTagH"), 1e-9);
+            assertEquals(2026.687, byResidue.get("NGlycan"), 1e-9);
+            assertEquals(97.94962, byResidue.get("AMyPTM"), 1e-9);
+            TreeMap<Double, HashSet<String>> byMass = PTMhandler.makeModAAmassToAlphapeptdeep();
+            assertTrue(byMass.get(469.27423).contains("BiotinTagH"));
+            assertTrue(byMass.get(97.94962).contains("MyPTM"));
+        }
     }
 }

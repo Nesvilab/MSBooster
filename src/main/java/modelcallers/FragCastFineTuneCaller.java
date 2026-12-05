@@ -40,8 +40,10 @@ import static utils.Print.printInfo;
  * the library, the weights, the thread count, the decoy tag MSBooster was given
  * ({@link Constants#decoyPrefix}), by which FragCast leaves the decoys out of training, the
  * precursors of the library to leave out when {@link Constants#FragCastExcludeInSourceFragments} or
- * {@link Constants#FragCastMinSiteProb} asks for it ({@link #trainingFilterOpts}) and, when
- * {@link Constants#FragCastLicense} is set, the license file of a commercial FragCast, and leaves
+ * {@link Constants#FragCastMinSiteProb} asks for it ({@link #trainingFilterOpts}), the
+ * modifications outside UniMod when {@link Constants#FragCastCustomMods} declares any, without which
+ * FragCast leaves out every precursor carrying one, and, when {@link Constants#FragCastLicense} is
+ * set, the license file of a commercial FragCast, and leaves
  * every hyperparameter - including how much of the library to hold out - to FragCast's own per-task
  * defaults. A user who wants another value passes FragCast's own flag through
  * {@link Constants#FragCastFineTuneCmdOpts}, which goes last.
@@ -111,7 +113,9 @@ public class FragCastFineTuneCaller {
 
     /**
      * The FragCast command line for one fine-tuning run, then {@code --decoy-prefix} with
-     * {@link Constants#decoyPrefix}, then {@link #trainingFilterOpts}, then {@code --license} when
+     * {@link Constants#decoyPrefix}, then {@link #trainingFilterOpts}, then {@code --custom-mods} when
+     * {@link Constants#FragCastCustomMods} declares modifications outside UniMod (see
+     * {@link FragCastProcess#customModsArgs}), then {@code --license} when
      * {@link Constants#FragCastLicense} names a file (see {@link FragCastProcess#appendLicense}), then
      * {@link #cmdOpts}. The user's options go after everything MSBooster names, so FragCast, which
      * takes the last value of a repeated flag, lets them override it.
@@ -146,6 +150,9 @@ public class FragCastFineTuneCaller {
         command.add("--decoy-prefix");
         command.add(Constants.decoyPrefix);
         command.addAll(trainingFilterOpts());
+        //a training precursor carrying a mass FragCast cannot resolve is left out of the task, so a
+        //label outside UniMod is learned only when its composition is declared here
+        command.addAll(FragCastProcess.customModsArgs());
         FragCastProcess.appendLicense(command);
         command.addAll(cmdOpts());
         return command;
@@ -156,7 +163,8 @@ public class FragCastFineTuneCaller {
      *
      * <p>Nothing here exits the JVM. It returns the outcome, failed or not; whether a failure ends
      * the run is {@link mainsteps.FragCastTransferLearner#fineTuneAll}'s decision, and it does only
-     * while {@link Constants#FragCastFineTuneCmdOpts} is set.
+     * while {@link Constants#FragCastFineTuneCmdOpts} is set, or when FragCast refused the custom
+     * mods ({@link FragCastFineTuneOutcome#customModsRefusal}).
      */
     public static FragCastFineTuneOutcome fineTune(FragCastFineTuneJob job, boolean verbose)
             throws IOException, InterruptedException {

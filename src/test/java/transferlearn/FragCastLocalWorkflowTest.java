@@ -30,14 +30,18 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import allconstants.Constants;
+import mainsteps.ParameterUtils;
+import modelcallers.FragCastProcess;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import testutils.ExitTrap;
+import testutils.PtmTables;
 
 // This entry point initialises the parameters with requirePinMzml=false, which leaves
 // Constants.outputDirectory empty - and new File("", name) is not a relative path, it is the ROOT of
@@ -127,7 +131,7 @@ public class FragCastLocalWorkflowTest {
         try (ExitTrap trap = ExitTrap.install()) {
             return assertThrows(ExitTrap.ExitCalled.class,
                     () -> FragCastLocalWorkflow.fineTuneOnLibrary(params.getPath(), library.getPath(),
-                            dir.resolve("out").toString(), "")).status;
+                            dir.resolve("out").toString(), "", null)).status;
         }
     }
 
@@ -165,5 +169,69 @@ public class FragCastLocalWorkflowTest {
     public void optionsWithAnUnclosedQuoteStopTheRunBeforeAnyTask(@TempDir Path dir) throws Exception {
         assertEquals(1, exitStatus(dir, "--eval \"C:\\My data\\eval.tsv"));
         assertFalse(dir.resolve("out").toFile().exists(), "the run went on to make its output directory");
+    }
+
+    // --- custom modifications reach every task, and the flag beats the parameter file ----------
+
+    /** The parameters as fineTuneOnLibrary initialises them, from this file and --custom-mods. */
+    private static void applyAsTheWorkflowWould(File params, String customMods) throws Exception {
+        HashMap<String, String> map = new HashMap<>();
+        ParameterUtils.processCommandLineInputs(FragCastLocalWorkflow.paramsArgs(params.getPath(), customMods), map);
+        ParameterUtils.updateConstants(map);
+    }
+
+    // FragPipe names its custom mods with --custom-mods and writes a parameter file of its own, whose
+    // FragCastCustomMods line may be empty or say something else. The file is applied after this
+    // command line is read, so the flag has to outrank it; without the flag, the file's line stands.
+    @Test
+    public void theCustomModsFlagOutranksTheParameterFile(@TempDir Path dir) throws Exception {
+        File params = dir.resolve("params.txt").toFile();
+        for (String fileLine : new String[] {"FragCastCustomMods =", "FragCastCustomMods = Other@K,C(1),,12.0"}) {
+            Files.write(params.toPath(), fileLine.getBytes(StandardCharsets.UTF_8));
+            Constants.FragCastCustomMods = "";
+            applyAsTheWorkflowWould(params, FragCastPredictorTest.BIOTIN_LABELS);
+            assertEquals(FragCastPredictorTest.BIOTIN_LABELS, Constants.FragCastCustomMods, fileLine);
+        }
+
+        Files.write(params.toPath(), ("FragCastCustomMods = " + FragCastPredictorTest.BIOTIN_LABELS)
+                .getBytes(StandardCharsets.UTF_8));
+        Constants.FragCastCustomMods = "";
+        applyAsTheWorkflowWould(params, null);
+        assertEquals(FragCastPredictorTest.BIOTIN_LABELS, Constants.FragCastCustomMods);
+    }
+
+    // What was broken: the flag was read into MSBooster's own modification tables and never reached
+    // FragCast, so every task left out the precursors carrying a label outside UniMod. Run the way
+    // FragPipe runs it, with a parameter file whose line is empty, the flag is what the tasks are
+    // handed. No FragCast can be started here, so every task fails and the run ends as one that
+    // trained nothing.
+    @Test
+    public void theCustomModsFlagIsWhatEveryTaskIsHanded(@TempDir Path dir) throws Exception {
+        File library = dir.resolve("library.tsv").toFile();
+        Files.write(library.toPath(), "ModifiedPeptideSequence\tPrecursorCharge\n"
+                .getBytes(StandardCharsets.UTF_8));
+        File params = dir.resolve("params.txt").toFile();
+        Files.write(params.toPath(), String.join("\n", Arrays.asList(
+                "FragCast = " + dir.resolve("no-such-fragcast"),
+                "FragCastModelDir = " + dir,
+                "numThreads = 1",
+                "FragCastCustomMods =")).getBytes(StandardCharsets.UTF_8));
+
+        //main installs both for the whole JVM, and the flag rebuilds the modification tables
+        Thread.UncaughtExceptionHandler handler = Thread.getDefaultUncaughtExceptionHandler();
+        Locale locale = Locale.getDefault();
+        try (PtmTables tables = PtmTables.take();
+             ExitTrap trap = ExitTrap.install()) {
+            assertEquals(0, assertThrows(ExitTrap.ExitCalled.class,
+                    () -> FragCastLocalWorkflow.main(new String[] {"--paramsList", params.getPath(),
+                            "--library", library.getPath(), "--output-dir", dir.resolve("out").toString(),
+                            "--custom-mods", FragCastPredictorTest.BIOTIN_LABELS})).status);
+            assertEquals(FragCastPredictorTest.BIOTIN_LABELS, Constants.FragCastCustomMods);
+            assertEquals(Arrays.asList("--custom-mods", FragCastPredictorTest.BIOTIN_LABELS),
+                    FragCastProcess.customModsArgs());
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(handler);
+            Locale.setDefault(locale);
+        }
     }
 }

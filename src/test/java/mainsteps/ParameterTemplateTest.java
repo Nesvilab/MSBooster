@@ -134,6 +134,14 @@ public class ParameterTemplateTest {
         assertEquals("0", templateValue("FragCastMinSiteProb"));
     }
 
+    // The custom modifications are how a rescoring run, which has no --custom-mods flag, hands
+    // FragCast modifications outside UniMod. The template leaves them empty, so a copy of it hands
+    // every FragCast the command line it always had.
+    @Test
+    public void theTemplateDocumentsTheFragCastCustomModsAndLeavesThemEmpty() throws Exception {
+        assertEquals("", templateValue("FragCastCustomMods"));
+    }
+
     /** The value the template gives {@code key}, read the way processParameterList reads it. */
     private static String templateValue(String key) throws Exception {
         String value = null;

@@ -107,6 +107,16 @@ public class Constants implements ConstantsInterface {
     //columns unfiltered, and warns.
     public static Boolean FragCastExcludeInSourceFragments = false;
     public static Double FragCastMinSiteProb = 0.0; //within [0, 1]
+    //Modifications outside UniMod, in the format of FragPipe's Custom modifications field:
+    //';'-separated entries, each name@site,composition,loss_composition,mass (the loss may be blank).
+    //Handed, trimmed and otherwise as it stands, to every FragCast call as --custom-mods: the library
+    //prediction, rescoring and each fine-tune task, after MSBooster's own flags and before the user's
+    //options. FragCast resolves an inline [mass] against these entries first and its own UniMod table
+    //second, and featurizes a residue whose mass neither knows as unmodified, leaving its precursor
+    //out of fine-tuning. FragCast parses the string; MSBooster passes it on unread. The --custom-mods
+    //flag of transferlearn.FragCastPredictor and transferlearn.FragCastLocalWorkflow sets it and wins
+    //over this line; a rescoring run has no such flag and takes it from here. Empty passes nothing.
+    public static String FragCastCustomMods = "";
 
     //Custom FragCast weights used for prediction (--rt-onnx/--im-onnx/--spec-onnx). Empty = the
     //pretrained weights in FragCastModelDir. A fine-tune (mainsteps.FragCastTransferLearner) writes

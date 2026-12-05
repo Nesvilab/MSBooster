@@ -67,6 +67,21 @@ public class FragCastProcessTest {
         assertTrue(result(137).diagnosis().contains("memory"));
     }
 
+    // A --custom-mods FragCast refused stops library prediction and rescoring at once. FragCast's line
+    // names the entry it could not read, but not where the string came from: MSBooster's parameter,
+    // which FragPipe fills from a field the person may have set on another tab.
+    @Test
+    public void aRefusedCustomModsSaysWhereTheStringComesFrom() {
+        String d = result(1, "[INFO] FragCast v0.7.0",
+                "error: --custom-mods: custom mod 'BiotinTagH@C': composition: expected an element "
+                        + "symbol at '2H(6)N(7)O(3)S(1)'").diagnosis();
+
+        assertTrue(d.contains("custom mod 'BiotinTagH@C'"), "FragCast's own reason is the useful part: " + d);
+        assertTrue(d.contains("FragCastCustomMods") && d.contains("Custom modifications field"), d);
+        assertEquals("", result(1, "error: --meta: no such file").diagnosis(),
+                "another fatal error is not the custom modifications");
+    }
+
     // Inventing an explanation for a code nobody has seen would be worse than saying nothing: the
     // caller prints the raw code either way.
     @Test
@@ -109,5 +124,26 @@ public class FragCastProcessTest {
         List<String> nothing = Collections.emptyList();
         assertEquals("", new FragCastProcess.Result(42, nothing).diagnosis());
         assertTrue(new FragCastProcess.Result(137, nothing).diagnosis().contains("memory"));
+    }
+
+    // --- the command as it is printed ---------------------------------------------------
+
+    // A failed rescoring prediction asks the user to run the printed command themselves. Every
+    // --custom-mods string carries ( ) ; and , - joined as they stand, a shell reads those as syntax
+    // and the pasted command never reaches FragCast. Each such argument is quoted, as are a path with
+    // a space and an empty decoy tag, which unquoted would vanish and shift every argument after it.
+    // What a shell reads as one word as it stands is printed as it was, so a plain command is too.
+    @Test
+    public void thePrintedCommandQuotesWhatAShellWouldSplitOrInterpret() {
+        assertEquals("fragcast --task build-library --in C:\\data\\spectraRT.tsv --threads 8 "
+                        + "--min-frag-mz 200.0 --decoy-prefix rev_",
+                FragCastProcess.displayCommand(Arrays.asList("fragcast", "--task", "build-library",
+                        "--in", "C:\\data\\spectraRT.tsv", "--threads", "8", "--min-frag-mz", "200.0",
+                        "--decoy-prefix", "rev_")));
+        assertEquals("\"C:\\Program Files\\fragcast.exe\" --decoy-prefix \"\" --custom-mods "
+                        + "\"BiotinTagL@C,C(21)H(33)N(7)O(3)S(1),,463.23657;X@K,C(1),,12.0\"",
+                FragCastProcess.displayCommand(Arrays.asList("C:\\Program Files\\fragcast.exe",
+                        "--decoy-prefix", "", "--custom-mods",
+                        "BiotinTagL@C,C(21)H(33)N(7)O(3)S(1),,463.23657;X@K,C(1),,12.0")));
     }
 }

@@ -20,8 +20,15 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.File;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import allconstants.Constants;
 import allconstants.FragCastModels;
@@ -29,8 +36,11 @@ import allconstants.FragCastWeights;
 import allconstants.LowercaseModelMapper;
 import allconstants.ModelCollections;
 import bestmodelsearch.ModelCollectionDecider;
+import mainsteps.ParameterUtils;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import utils.Model;
 
 // Pins the two contracts that let MSBooster reach FragCast's small/fast Spec model: the model names
@@ -42,6 +52,18 @@ public class FragCastModelCallerTest {
     @BeforeEach
     public void setExecutablePath() {
         Constants.FragCast = "fragcast";
+    }
+
+    private String customModsBefore;
+
+    @BeforeEach
+    public void saveCustomMods() {
+        customModsBefore = Constants.FragCastCustomMods;
+    }
+
+    @AfterEach
+    public void restoreCustomMods() {
+        Constants.FragCastCustomMods = customModsBefore;
     }
 
     @Test
@@ -403,6 +425,114 @@ public class FragCastModelCallerTest {
         } finally {
             Constants.FragCastLibraryCmdOpts = libraryBefore;
             Constants.FragCastFineTuneCmdOpts = fineTuneBefore;
+        }
+    }
+
+    // --- modifications outside UniMod -------------------------------------------------------------
+
+    /**
+     * The Custom modifications field of the report that found them missing: a light and a heavy
+     * biotin label on cysteine, neither in UniMod, the heavy one written with its deuterium.
+     */
+    static final String BIOTIN_LABELS = "BiotinTagL@C,C(21)H(33)N(7)O(3)S(1),,463.23657;" +
+            "BiotinTagH@C,C(21)H(27)2H(6)N(7)O(3)S(1),,469.27423";
+
+    // FragCast resolves a mass outside UniMod only against the custom mods it is handed, and predicts
+    // the residue as unmodified without them. They reach it once, as one argument, trimmed and
+    // otherwise exactly as written - MSBooster parses none of it - on the command rescoring runs and
+    // on the library's, which is the same command with more after it.
+    @Test
+    public void theCustomModsReachEveryPredictionAsOneArgument() {
+        Constants.FragCastCustomMods = "  " + BIOTIN_LABELS + " \t";
+        for (boolean fast : new boolean[] {false, true}) {
+            List<String> rescoring = FragCastModelCaller.buildCommand("spectraRT.tsv", "out.parquet",
+                    fast, FragCastWeights.base());
+            int mods = rescoring.indexOf("--custom-mods");
+            assertTrue(mods > 0, "the custom mods were not passed: " + rescoring);
+            assertEquals(mods, rescoring.lastIndexOf("--custom-mods"), rescoring.toString());
+            assertEquals(BIOTIN_LABELS, rescoring.get(mods + 1));
+
+            List<String> library = FragCastModelCaller.buildLibraryCommand("spectraRT.tsv",
+                    "out.parquet", fast, FragCastWeights.base(), List.of("--meta", "fragcast.meta"));
+            assertEquals(rescoring, library.subList(0, rescoring.size()));
+        }
+    }
+
+    // None is nothing: the command is the one it always was, so a FragCast older than the flag still
+    // runs, and the tests above that pin that command still describe it.
+    @Test
+    public void blankCustomModsPassNothing() {
+        Constants.FragCastCustomMods = "";
+        List<String> plain = FragCastModelCaller.buildCommand("spectraRT.tsv", "out.parquet", false,
+                FragCastWeights.base().withRt("/models/rt.onnx"));
+        assertFalse(plain.contains("--custom-mods"), "an empty value was passed: " + plain);
+        for (String blank : new String[] {" ", " \t ", null}) {
+            Constants.FragCastCustomMods = blank;
+            assertEquals(plain, FragCastModelCaller.buildCommand("spectraRT.tsv", "out.parquet", false,
+                    FragCastWeights.base().withRt("/models/rt.onnx")), "[" + blank + "]");
+        }
+    }
+
+    // The custom mods are MSBooster's parameter: they follow every flag FragCast has always been
+    // given and precede the weights, the license and what the library records. The user's library
+    // options still come last of all, so a --custom-mods of their own is the one FragCast keeps.
+    @Test
+    public void theCustomModsFollowMsboostersFlagsAndPrecedeTheUsersOptions() {
+        String licenseBefore = Constants.FragCastLicense;
+        String optsBefore = Constants.FragCastLibraryCmdOpts;
+        Integer keepDecoysBefore = Constants.keepDecoys;
+        try {
+            Constants.FragCastLicense = "license.dat";
+            Constants.keepDecoys = 1;
+            Constants.FragCastCustomMods = BIOTIN_LABELS;
+            Constants.FragCastLibraryCmdOpts = "--custom-mods Mine@K,C(1),,12.0";
+            List<String> library = FragCastModelCaller.buildLibraryCommand("spectraRT.tsv",
+                    "out.parquet", false, FragCastWeights.base().withRt("/models/rt.onnx"),
+                    List.of("--meta", "fragcast.meta"));
+
+            int mods = library.indexOf("--custom-mods");
+            assertEquals(BIOTIN_LABELS, library.get(mods + 1));
+            assertTrue(library.indexOf("--decoy-prefix") < mods && library.indexOf("--keep-decoys") < mods,
+                    library.toString());
+            assertTrue(mods < library.indexOf("--rt-onnx") && mods < library.indexOf("--license")
+                    && mods < library.indexOf("--meta"), library.toString());
+            assertEquals(List.of("--custom-mods", "Mine@K,C(1),,12.0"),
+                    library.subList(library.size() - 2, library.size()));
+        } finally {
+            Constants.FragCastLicense = licenseBefore;
+            Constants.FragCastLibraryCmdOpts = optsBefore;
+            Constants.keepDecoys = keepDecoysBefore;
+        }
+    }
+
+    // A rescoring run has no --custom-mods flag of its own: a FragCastCustomMods line of its
+    // parameter file is how it is given them, and that line, read the way every run reads it, is
+    // what the rescoring command hands FragCast.
+    @Test
+    public void aRescoringRunTakesTheCustomModsFromItsParameterFile(@TempDir Path dir) throws Exception {
+        Map<Field, Object> before = new HashMap<>();
+        for (Field f : Constants.class.getFields()) {
+            if (!Modifier.isFinal(f.getModifiers()) && Modifier.isStatic(f.getModifiers())) {
+                before.put(f, f.get(null));
+            }
+        }
+        try {
+            File params = dir.resolve("params.txt").toFile();
+            Files.write(params.toPath(), ("FragCast = fragcast\nFragCastCustomMods = " + BIOTIN_LABELS +
+                    "\n").getBytes(StandardCharsets.UTF_8));
+            HashMap<String, String> map = new HashMap<>();
+            ParameterUtils.processCommandLineInputs(new String[] {"--paramsList", params.getPath(),
+                    "--requirePinMzml", "false"}, map);
+            ParameterUtils.updateConstants(map);
+
+            assertEquals(BIOTIN_LABELS, Constants.FragCastCustomMods);
+            List<String> rescoring = FragCastModelCaller.buildCommand("spectraRT.tsv", "out.parquet",
+                    false, FragCastWeights.base());
+            assertEquals(BIOTIN_LABELS, rescoring.get(rescoring.indexOf("--custom-mods") + 1));
+        } finally {
+            for (Map.Entry<Field, Object> e : before.entrySet()) {
+                e.getKey().set(null, e.getValue());
+            }
         }
     }
 }

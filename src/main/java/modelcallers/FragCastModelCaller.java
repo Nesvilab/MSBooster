@@ -33,7 +33,8 @@ import static utils.Print.printInfo;
  * <p>The input is a {@code peptide<TAB>charge} list (header {@code peptide\tcharge}) written by
  * {@link writers.PeptideFileCreator}, where each line is one precursor and each peptide carries its
  * modifications as delta masses (e.g. {@code C[57.0215]}); FragCast resolves those against its full
- * UniMod table, so every modification MSBooster knows is preserved. FragCast's {@code build-library}
+ * UniMod table, so every modification MSBooster knows is preserved, and a mass outside UniMod against
+ * the modifications {@link Constants#FragCastCustomMods} declares. FragCast's {@code build-library}
  * reads the peptide and charge columns (the charge is mandatory per row). A single call predicts RT,
  * IM and MS2 at once and writes a DIA-NN-style spectral library as Parquet - 17 columns
  * in the float/smallint schema the library prediction hands on unchanged, 19 double/int ones from a
@@ -71,11 +72,13 @@ public class FragCastModelCaller {
     /**
      * The FragCast command line. Every flag here exists in FragCast's {@code build-library} task;
      * {@code --fast} swaps the Conformer Spec weights for the small/fast ones and is FragCast's only
-     * way to choose between them (there is no per-property task to call). A
-     * {@code --rt-onnx}/{@code --im-onnx}/{@code --spec-onnx} flag follows for each property with
-     * custom weights, appended after the flags FragCast has always been given so those keep their
-     * positions. {@code --license} comes last, when {@link Constants#FragCastLicense} names a file
-     * (see {@link FragCastProcess#appendLicense}).
+     * way to choose between them (there is no per-property task to call). After the flags FragCast
+     * has always been given, so those keep their positions, come {@code --custom-mods} when
+     * {@link Constants#FragCastCustomMods} declares modifications outside UniMod (see
+     * {@link FragCastProcess#customModsArgs}), then a {@code --rt-onnx}/{@code --im-onnx}/
+     * {@code --spec-onnx} flag for each property with custom weights. {@code --license} comes last,
+     * when {@link Constants#FragCastLicense} names a file (see {@link FragCastProcess#appendLicense}).
+     * Rescoring runs this command as it is, so the custom mods reach it as they reach a library.
      */
     static List<String> buildCommand(String inputFile, String predFileString, boolean fast,
                                      FragCastWeights weights) {
@@ -120,6 +123,11 @@ public class FragCastModelCaller {
         }
         //no --min-charge/--max-charge: every row of the list names its own charge, so FragCast
         //predicts exactly those precursors and the range would only be reported as overridden
+
+        //the modifications outside UniMod the user declared: without them FragCast finds no
+        //composition for such a mass and predicts its residue as if it were unmodified, in a library
+        //and in rescoring alike
+        command.addAll(FragCastProcess.customModsArgs());
         weights.appendFlags(command);
         FragCastProcess.appendLicense(command);
         return command;
@@ -201,7 +209,7 @@ public class FragCastModelCaller {
             if (!result.succeeded()) {
                 printError("Abnormal FragCast termination: " + result.exitCode + ", please run the " +
                         "following command from the command line for more information\n" +
-                        String.join(" ", command));
+                        FragCastProcess.displayCommand(command));
                 if (!result.diagnosis().isEmpty()) {
                     printError(result.diagnosis());
                 }

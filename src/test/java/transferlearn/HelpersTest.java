@@ -43,6 +43,7 @@ import java.util.stream.Stream;
 import allconstants.Constants;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import peptideptmformatting.CustomMods;
 import peptideptmformatting.PTMhandler;
 import testutils.PtmTables;
 
@@ -460,9 +461,9 @@ public class HelpersTest {
 
     // FragPipe's custom-modification string becomes the TSV MSBooster's modification tables read, and
     // they read only the name and the mass. A composition with an isotope (2H(6)) is copied as it
-    // stands, a comma after the mass - the example of FragPipe's tooltip ends with one - only adds an
-    // empty column after it, and an empty or blank entry is skipped rather than written as a line
-    // with no mass column, which ended the run.
+    // stands, a comma after the mass - the example of FragPipe's tooltip ends with one - is dropped
+    // with the empty field it leaves, and an empty or blank entry is skipped rather than written as a
+    // line with no mass column, which ended the run.
     @Test
     public void everyCustomModReadsBackWithItsMass() throws Exception {
         try (PtmTables tables = PtmTables.take()) {
@@ -475,7 +476,7 @@ public class HelpersTest {
                     "BiotinTagL@C\tC(21)H(33)N(7)O(3)S(1)\t\t463.23657",
                     "BiotinTagH@C\tC(21)H(27)2H(6)N(7)O(3)S(1)\t\t469.27423",
                     "Glycan@N\tC(88)H(146)N(2)O(70)\t\t2026.68700",
-                    "MyPTM@A\tH(2)O(2)S(2)\tH(1)O(1)\t97.94962\t"), lines);
+                    "MyPTM@A\tH(2)O(2)S(2)\tH(1)O(1)\t97.94962"), lines);
 
             Map<String, Double> byResidue = PTMhandler.makeUnimodToModMassAll(true);
             assertEquals(463.23657, byResidue.get("CBiotinTagL"), 1e-9);
@@ -485,6 +486,38 @@ public class HelpersTest {
             TreeMap<Double, HashSet<String>> byMass = PTMhandler.makeModAAmassToAlphapeptdeep();
             assertTrue(byMass.get(469.27423).contains("BiotinTagH"));
             assertTrue(byMass.get(97.94962).contains("MyPTM"));
+        }
+    }
+
+    // An entry with several sites is written as one row per site, so the mod tables, which key a mod
+    // by its one site, hold it on every residue it lists: before, @STY was keyed on S alone and the
+    // mod was dropped from the peptides carrying it on T or Y, and @* on no residue at all. A terminus
+    // is AlphaPeptDeep's Any_N-term, and a name may hold an '@' of its own.
+    @Test
+    public void aCustomModWithSeveralSitesIsKeyedOnEach() throws Exception {
+        try (PtmTables tables = PtmTables.take()) {
+            Helpers.customModsStringToTsv("SEE-CITE@STY,C(20)H(32)N(6)O(3)S(1),,436.22565;" +
+                    "Any@*,H(2),,2.01565;Term@nK,C(1),,12.0;A@B@C,H(1),,1.00783");
+
+            List<String> lines = Files.readAllLines(Paths.get(Constants.additionalModsFile));
+            assertEquals(1 + 3 + 20 + 2 + 1, lines.size(), String.join("\n", lines));
+            assertEquals("SEE-CITE@T\tC(20)H(32)N(6)O(3)S(1)\t\t436.22565", lines.get(2));
+
+            Map<String, Double> byResidue = PTMhandler.makeUnimodToModMassAll(true);
+            for (String site : new String[]{"S", "T", "Y"}) {
+                assertEquals(436.22565, byResidue.get(site + "SEE-CITE"), 1e-9, site);
+            }
+            for (char site : CustomMods.WILDCARD_SITES.toCharArray()) {
+                assertEquals(2.01565, byResidue.get(site + "Any"), 1e-9, String.valueOf(site));
+            }
+            assertEquals(12.0, byResidue.get("[Term"), 1e-9);
+            assertEquals(12.0, byResidue.get("KTerm"), 1e-9);
+            assertEquals(1.00783, byResidue.get("CA@B"), 1e-9);
+
+            PTMhandler.makeModAAmassToAlphapeptdeep();
+            assertEquals("Term@Any_N-term", PTMhandler.writeOutAlphapeptdeepModNames.get("Term@Any_N-term"));
+            assertTrue(PTMhandler.alphapeptdeepModNames.contains("SEE-CITE@Y"));
+            assertTrue(PTMhandler.alphapeptdeepModNames.contains("A@B@C"));
         }
     }
 }

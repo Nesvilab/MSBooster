@@ -212,7 +212,13 @@ probability (<code>Localization</code> in FragSpecLib's
   <li><code>FragCastCustomMods (String)</code>: modifications outside UniMod, in the format of
 FragPipe's Custom modifications field: <code>;</code>-separated entries, each
 <code>name@site,composition,loss_composition,mass</code> with the loss left blank when there is none,
-as in <code>BiotinTagL@C,C(21)H(33)N(7)O(3)S(1),,463.23657</code>. Passed, trimmed, to every FragCast
+as in <code>BiotinTagL@C,C(21)H(33)N(7)O(3)S(1),,463.23657</code>. A site may list several residues
+(<code>SEE-CITE@STY</code>), <code>*</code> means any of the 20 residues and <code>n</code> and
+<code>c</code> the peptide termini; FragCast, MSBooster, FPOP-Reporter, the prediction server and
+FragPipe read this syntax the same way and refuse the same mistakes, a site of any other character, an
+entry with no name and a <code>name@site</code> defined twice with different values among them. The
+<code>--custom-mods</code> flag writes one row per site to the file MSBooster's modification tables and
+the prediction server read. Passed, trimmed, to every FragCast
 call - the library prediction, rescoring and each fine-tune - as <code>--custom-mods</code>, after
 MSBooster's own flags and before your own options. FragCast resolves a modification's mass against
 these entries first and its UniMod table second; a residue whose mass neither knows is predicted as if

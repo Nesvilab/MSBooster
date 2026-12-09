@@ -205,19 +205,24 @@ public class PTMhandler {
             while ((line = ptmFile.readLine()) != null) {
                 String[] lineSplit = line.split(delimiter, -1);
 
+                //a name is what comes before the last '@' and the site what follows it, as a custom mod's
+                //name may hold an '@' of its own (CustomMods); every row of the additional mods file has
+                //one site, as customModsStringToTsv writes one row per site
+                String modName = lineSplit[nameIdx];
+                int at = modName.lastIndexOf('@');
                 String unimod;
                 if (unimodIdIdx != -1) {
                     unimod = lineSplit[unimodIdIdx];
                 } else { //custom mods
-                    unimod = lineSplit[nameIdx].split("@")[0];
+                    unimod = modName.substring(0, at);
                 }
                 Double mass = Double.parseDouble(lineSplit[massIdx]);
                 if (includeAA) {
                     if (modPath.endsWith(".csv")) {
-                        map.put((T) (lineSplit[nameIdx].charAt(0) + unimod), mass);
+                        map.put((T) (modName.charAt(0) + unimod), mass);
                     } else {
                         //TODO: "Anywhere" should be expanded
-                        String localization = lineSplit[nameIdx].split("@")[1];
+                        String localization = modName.substring(at + 1);
                         if (localization.contains("term") || localization.equals("n") || localization.equals("c")) {
                             localization = "["; //to match logic for alphapept_koina.csv
                         }
@@ -665,9 +670,18 @@ public class PTMhandler {
                         continue;
                     }
                 }
-                String nameLocalization =  lineSplit[nameIdx].replace("@n", "@Any_N-term").
-                        replace("@c", "@Any_C-term");
-                String ptmName = nameLocalization.split("@")[0];
+                //the site follows the last '@', as a custom mod's name may hold an '@' of its own; a
+                //custom mod's n and c are AlphaPeptDeep's Any_N-term and Any_C-term
+                String modName = lineSplit[nameIdx];
+                int at = modName.lastIndexOf('@');
+                String ptmName = modName.substring(0, at);
+                String site = modName.substring(at + 1);
+                if (site.equals("n")) {
+                    site = "Any_N-term";
+                } else if (site.equals("c")) {
+                    site = "Any_C-term";
+                }
+                String nameLocalization = ptmName + "@" + site;
                 Double mass = Double.parseDouble(lineSplit[massIdx]);
                 HashSet<String> stringMap = map.get(mass);
                 if (stringMap == null) {

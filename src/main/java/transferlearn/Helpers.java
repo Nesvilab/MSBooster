@@ -4,6 +4,7 @@ import allconstants.Constants;
 import allconstants.NceConstants;
 import com.google.gson.Gson;
 import com.google.gson.reflect.TypeToken;
+import peptideptmformatting.CustomMods;
 import peptideptmformatting.PeptideFormatter;
 import utils.Multithreader;
 import utils.Print;
@@ -737,36 +738,41 @@ public class Helpers {
 
     /**
      * Write FragPipe's custom-modification string - {@code ;}-separated entries, each
-     * {@code name@site,composition,loss_composition,mass} - as the TSV that
+     * {@code name@sites,composition,loss_composition,mass} - as the TSV that
      * {@link Constants#additionalModsFile} names, which the mod tables of
      * {@link peptideptmformatting.PTMhandler} read, and the server-side predictor and trainer upload.
      *
-     * <p>The mod tables read only the name and the mass, by column, so a composition is copied as it
-     * stands - isotopes such as {@code 2H(6)} included - and a comma after the mass, as in the
-     * example of FragPipe's tooltip, only adds an empty column after it, which the prediction server
-     * strips off with the line's other surrounding whitespace. An entry that is empty or blank, as
-     * {@code ;;} or a {@code ;} followed by spaces leaves, is skipped: as a line of its own it has no
-     * mass column, and reading one ended the run. Surrounding spaces are trimmed off each entry, as
-     * FragCast trims them.
+     * <p>The file has one row per {@code name@site} ({@link CustomMods#expand}): an entry for
+     * {@code @STY} is written as three rows, one for {@code @*} as 20. The mod tables key a mod by its
+     * one site, and so does every version of the prediction server, which read only the first residue
+     * of a longer site or none of {@code *}. Each value is written trimmed, a composition as it stands -
+     * isotopes such as {@code 2H(6)} included - as the mod tables read only the name and the mass.
+     *
+     * <p>A string that breaks the rules of the syntax is refused with FragCast's message, naming the
+     * entry, and the run ends there: going on would leave a modification out of the tables, and the
+     * peptides carrying it would be predicted unmodified without a word.
      */
     public static void customModsStringToTsv(String mods) {
+        List<CustomMods.Entry> entries;
+        try {
+            entries = CustomMods.expand(mods);
+        } catch (IllegalArgumentException e) {
+            Print.printError("--custom-mods: " + e.getMessage());
+            System.exit(1);
+            return;
+        }
         //hardcoded to write to path
         try {
             Path tempFile = Files.createTempFile("custom_mods_", ".tsv");
             tempFile.toFile().deleteOnExit();
             Constants.additionalModsFile = tempFile.toFile().getAbsolutePath();
-            BufferedWriter writer = new BufferedWriter(new FileWriter(Constants.additionalModsFile));
-            writer.write("mod_name\tcomposition\tmodloss_composition\tmod_mass\n");
-
-            String[] individualMods = mods.split(";");
-            for (String mod : individualMods) {
-                if (mod.trim().isEmpty()) {
-                    continue;
+            try (BufferedWriter writer = new BufferedWriter(new FileWriter(Constants.additionalModsFile))) {
+                writer.write("mod_name\tcomposition\tmodloss_composition\tmod_mass\n");
+                for (CustomMods.Entry entry : entries) {
+                    writer.write(entry.nameAtSite() + "\t" + entry.composition() + "\t" + entry.loss() + "\t"
+                            + entry.mass() + "\n");
                 }
-                String line = mod.trim().replace(",", "\t");
-                writer.write(line + "\n");
             }
-            writer.close();
         } catch (Exception e) {
             e.printStackTrace();
             System.exit(1);

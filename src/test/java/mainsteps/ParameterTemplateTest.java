@@ -125,12 +125,11 @@ public class ParameterTemplateTest {
         }
     }
 
-    // The training-library filters are how a user discovers that a FragSpecLib library's flagged
-    // precursors can be left out. The template leaves both off, so a copy of it trains on every
-    // precursor of the library, as before they existed.
+    // The training-library filter is how a user discovers that a FragSpecLib library's poorly
+    // localized precursors can be left out. The template leaves it off, so a copy of it trains on
+    // every precursor FragCast does not leave out by itself (the decoys, the in-source fragments).
     @Test
-    public void theTemplateDocumentsTheTrainingLibraryFiltersAndLeavesThemOff() throws Exception {
-        assertEquals("false", templateValue("FragCastExcludeInSourceFragments"));
+    public void theTemplateDocumentsTheTrainingLibraryFilterAndLeavesItOff() throws Exception {
         assertEquals("0", templateValue("FragCastMinSiteProb"));
     }
 

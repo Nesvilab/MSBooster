@@ -99,13 +99,11 @@ public class Constants implements ConstantsInterface {
     //utils.CommandLineSplitter says. Empty passes nothing.
     public static String FragCastFineTuneCmdOpts = "";
     public static String FragCastLibraryCmdOpts = "";
-    //Precursors every task of transferlearn.FragCastLocalWorkflow leaves out of its training library,
-    //read from the columns FragSpecLib writes to library.parquet: the in-source fragments
-    //(IsInSourceFragment 1) when true, and the precursors with a tagged site localized below the
-    //probability (Localization) when it is above 0. Passed as --exclude-in-source-fragments and
-    //--min-site-prob, before FragCastFineTuneCmdOpts. FragCast trains on a library without those
-    //columns unfiltered, and warns.
-    public static Boolean FragCastExcludeInSourceFragments = false;
+    //Precursors every task of transferlearn.FragCastLocalWorkflow leaves out of its training library
+    //when above 0: those with a site localized below the probability, read from the Localization
+    //column FragSpecLib writes to library.parquet. Passed as --min-site-prob, before
+    //FragCastFineTuneCmdOpts. FragCast trains on a library without the column unfiltered, and warns.
+    //FragCast leaves the in-source fragments (IsInSourceFragment 1) out of every fine-tune itself.
     public static Double FragCastMinSiteProb = 0.0; //within [0, 1]
     //Modifications outside UniMod, in the format of FragPipe's Custom modifications field:
     //';'-separated entries, each name@site,composition,loss_composition,mass (the loss may be blank).

@@ -39,8 +39,8 @@ import static utils.Print.printInfo;
  * an installed executable. The command it builds is deliberately short: MSBooster names the task,
  * the library, the weights, the thread count, the decoy tag MSBooster was given
  * ({@link Constants#decoyPrefix}), by which FragCast leaves the decoys out of training, the
- * precursors of the library to leave out when {@link Constants#FragCastExcludeInSourceFragments} or
- * {@link Constants#FragCastMinSiteProb} asks for it ({@link #trainingFilterOpts}), the
+ * precursors of the library to leave out when {@link Constants#FragCastMinSiteProb} asks for it
+ * ({@link #trainingFilterOpts}), the
  * modifications outside UniMod when {@link Constants#FragCastCustomMods} declares any, without which
  * FragCast leaves out every precursor carrying one, and, when {@link Constants#FragCastLicense} is
  * set, the license file of a commercial FragCast, and leaves
@@ -66,10 +66,10 @@ public class FragCastFineTuneCaller {
 
     /**
      * The FragCast flags that leave precursors of the training library out of every task:
-     * {@code --exclude-in-source-fragments} when {@link Constants#FragCastExcludeInSourceFragments}
-     * is true, and {@code --min-site-prob <p>} when {@link Constants#FragCastMinSiteProb} is above 0.
-     * With neither, none. FragCast reads the columns FragSpecLib writes to library.parquet, and
-     * trains on a library without them unfiltered, with a warning.
+     * {@code --min-site-prob <p>} when {@link Constants#FragCastMinSiteProb} is above 0, else none.
+     * FragCast reads the Localization column FragSpecLib writes to library.parquet, and trains on a
+     * library without it unfiltered, with a warning. It leaves the in-source fragments out of every
+     * fine-tune itself, unasked.
      *
      * <p>These come from MSBooster's own parameters, not from the user's options:
      * {@link #hasCmdOpts} does not count them, so a task that fails with them set costs only that
@@ -80,9 +80,6 @@ public class FragCastFineTuneCaller {
      */
     public static List<String> trainingFilterOpts() {
         List<String> opts = new ArrayList<>();
-        if (Boolean.TRUE.equals(Constants.FragCastExcludeInSourceFragments)) {
-            opts.add("--exclude-in-source-fragments");
-        }
         Double p = Constants.FragCastMinSiteProb;
         if (p == null || !(p >= 0 && p <= 1)) {
             throw new IllegalArgumentException(MIN_SITE_PROB_PARAM + " must be within [0, 1], not " +

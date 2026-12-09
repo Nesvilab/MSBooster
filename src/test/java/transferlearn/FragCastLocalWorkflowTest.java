@@ -149,12 +149,11 @@ public class FragCastLocalWorkflowTest {
         assertEquals(1, exitStatus(dir, "--epochs 5"));
     }
 
-    // The training-library filters are parameters MSBooster reads, not options of the user's: with
-    // them alone the run that trained nothing still exits 0.
+    // The training-library filter is a parameter MSBooster reads, not an option of the user's: with
+    // it alone the run that trained nothing still exits 0.
     @Test
-    public void theTrainingFiltersAloneLeaveTheExitCodeAsItWas(@TempDir Path dir) throws Exception {
-        assertEquals(0, exitStatus(dir, "", "FragCastExcludeInSourceFragments = true",
-                "FragCastMinSiteProb = 0.75"));
+    public void theTrainingFilterAloneLeavesTheExitCodeAsItWas(@TempDir Path dir) throws Exception {
+        assertEquals(0, exitStatus(dir, "", "FragCastMinSiteProb = 0.75"));
     }
 
     // A threshold FragCast would refuse on every task stops the run before any task starts.

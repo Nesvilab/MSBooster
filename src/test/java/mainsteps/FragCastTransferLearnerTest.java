@@ -44,7 +44,6 @@ import org.junit.jupiter.api.io.TempDir;
 public class FragCastTransferLearnerTest {
     private String cmdOptsBefore;
     private String modelDirBefore;
-    private Boolean excludeIsfBefore;
     private Double minSiteProbBefore;
     private String customModsBefore;
 
@@ -55,7 +54,6 @@ public class FragCastTransferLearnerTest {
     public void saveConstants() {
         cmdOptsBefore = Constants.FragCastFineTuneCmdOpts;
         modelDirBefore = Constants.FragCastModelDir;
-        excludeIsfBefore = Constants.FragCastExcludeInSourceFragments;
         minSiteProbBefore = Constants.FragCastMinSiteProb;
         customModsBefore = Constants.FragCastCustomMods;
         //named outright, so the starting weights do not depend on where a FragCast happens to sit
@@ -66,7 +64,6 @@ public class FragCastTransferLearnerTest {
     public void restoreConstants() {
         Constants.FragCastFineTuneCmdOpts = cmdOptsBefore;
         Constants.FragCastModelDir = modelDirBefore;
-        Constants.FragCastExcludeInSourceFragments = excludeIsfBefore;
         Constants.FragCastMinSiteProb = minSiteProbBefore;
         Constants.FragCastCustomMods = customModsBefore;
     }
@@ -205,12 +202,11 @@ public class FragCastTransferLearnerTest {
         }
     }
 
-    // The training-library filters are MSBooster's own parameters, not options of the user's, so
-    // with them alone a failed task still costs only that task.
+    // The training-library filter is MSBooster's own parameter, not an option of the user's, so
+    // with it alone a failed task still costs only that task.
     @Test
-    public void withOnlyTheTrainingFiltersAFailedTaskCostsOnlyThatTask() throws Exception {
+    public void withOnlyTheTrainingFilterAFailedTaskCostsOnlyThatTask() throws Exception {
         Constants.FragCastFineTuneCmdOpts = "";
-        Constants.FragCastExcludeInSourceFragments = true;
         Constants.FragCastMinSiteProb = 0.75;
         FakeFragCast fake = new FakeFragCast("im", exitsWith(2));
         FragCastWeights accepted = fineTuneAll(FragCastWeights.base(), fake);

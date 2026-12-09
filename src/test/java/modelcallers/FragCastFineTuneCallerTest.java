@@ -236,27 +236,21 @@ public class FragCastFineTuneCallerTest {
         }
     }
 
-    // The two training-library filters are off by default, and each flag is passed only when its
-    // parameter asks for it, to every task alike.
+    // The training-library filter is off by default, and its flag is passed only when its
+    // parameter asks for it, to every task alike. FragCast leaves the in-source fragments out by
+    // itself, so no flag asks for that.
     @Test
-    public void theTrainingFiltersArePassedOnlyWhenAskedFor() {
-        Boolean excludeBefore = Constants.FragCastExcludeInSourceFragments;
+    public void theTrainingFilterIsPassedOnlyWhenAskedFor() {
         Double probBefore = Constants.FragCastMinSiteProb;
         try {
             for (String task : FragCastWeights.TASKS) {
-                Constants.FragCastExcludeInSourceFragments = false;
                 Constants.FragCastMinSiteProb = 0.0;
                 List<String> plain = argv(task, "/models/x.onnx");
                 assertFalse(plain.contains("--exclude-in-source-fragments"), task + ": " + plain);
                 assertFalse(plain.contains("--min-site-prob"), task + ": " + plain);
+                assertEquals(List.of(), FragCastFineTuneCaller.trainingFilterOpts());
 
-                Constants.FragCastExcludeInSourceFragments = true;
-                assertEquals(List.of("--exclude-in-source-fragments"),
-                        FragCastFineTuneCaller.trainingFilterOpts());
                 Constants.FragCastMinSiteProb = 0.75;
-                assertEquals(List.of("--exclude-in-source-fragments", "--min-site-prob", "0.75"),
-                        FragCastFineTuneCaller.trainingFilterOpts());
-                Constants.FragCastExcludeInSourceFragments = false;
                 assertEquals(List.of("--min-site-prob", "0.75"),
                         FragCastFineTuneCaller.trainingFilterOpts());
                 List<String> filtered = argv(task, "/models/x.onnx");
@@ -265,7 +259,6 @@ public class FragCastFineTuneCallerTest {
                 assertEquals(List.of("--min-site-prob", "1.0"), FragCastFineTuneCaller.trainingFilterOpts());
             }
         } finally {
-            Constants.FragCastExcludeInSourceFragments = excludeBefore;
             Constants.FragCastMinSiteProb = probBefore;
         }
     }
@@ -275,28 +268,24 @@ public class FragCastFineTuneCallerTest {
     // parsing lets a user's --min-site-prob override the parameter's.
     @Test
     public void theTrainingFiltersComeBeforeTheLicenseAndTheUsersOptions() {
-        Boolean excludeBefore = Constants.FragCastExcludeInSourceFragments;
         Double probBefore = Constants.FragCastMinSiteProb;
         String licenseBefore = Constants.FragCastLicense;
         String optsBefore = Constants.FragCastFineTuneCmdOpts;
         try {
-            Constants.FragCastExcludeInSourceFragments = true;
             Constants.FragCastMinSiteProb = 0.75;
             Constants.FragCastLicense = "license.dat";
             Constants.FragCastFineTuneCmdOpts = "--epochs 5 --min-site-prob 0.9";
             for (String task : FragCastWeights.TASKS) {
                 List<String> command = argv(task, "/models/x.onnx");
                 int threads = command.indexOf("--threads");
-                int exclude = command.indexOf("--exclude-in-source-fragments");
                 int prob = command.indexOf("--min-site-prob");
                 int license = command.indexOf("--license");
-                assertTrue(threads < exclude && exclude < prob && prob < license, task + ": " + command);
+                assertTrue(threads < prob && prob < license, task + ": " + command);
                 assertEquals(Arrays.asList("--license", "license.dat", "--epochs", "5",
                                 "--min-site-prob", "0.9"),
                         command.subList(license, command.size()), task);
             }
         } finally {
-            Constants.FragCastExcludeInSourceFragments = excludeBefore;
             Constants.FragCastMinSiteProb = probBefore;
             Constants.FragCastLicense = licenseBefore;
             Constants.FragCastFineTuneCmdOpts = optsBefore;
@@ -307,17 +296,14 @@ public class FragCastFineTuneCallerTest {
     // are not the user's options, so with them alone a failed task still costs only that task.
     @Test
     public void theTrainingFiltersAreNotTheUsersOptions() {
-        Boolean excludeBefore = Constants.FragCastExcludeInSourceFragments;
         Double probBefore = Constants.FragCastMinSiteProb;
         String optsBefore = Constants.FragCastFineTuneCmdOpts;
         try {
-            Constants.FragCastExcludeInSourceFragments = true;
             Constants.FragCastMinSiteProb = 0.75;
             Constants.FragCastFineTuneCmdOpts = "";
             assertFalse(FragCastFineTuneCaller.hasCmdOpts());
             assertTrue(FragCastFineTuneCaller.cmdOpts().isEmpty());
         } finally {
-            Constants.FragCastExcludeInSourceFragments = excludeBefore;
             Constants.FragCastMinSiteProb = probBefore;
             Constants.FragCastFineTuneCmdOpts = optsBefore;
         }
@@ -362,12 +348,12 @@ public class FragCastFineTuneCallerTest {
     @Test
     public void everyTaskIsHandedTheSearchsDecoyTag() {
         String decoyBefore = Constants.decoyPrefix;
-        Boolean excludeBefore = Constants.FragCastExcludeInSourceFragments;
+        Double probBefore = Constants.FragCastMinSiteProb;
         String licenseBefore = Constants.FragCastLicense;
         String optsBefore = Constants.FragCastFineTuneCmdOpts;
         try {
             Constants.decoyPrefix = "DECOY_";
-            Constants.FragCastExcludeInSourceFragments = true;
+            Constants.FragCastMinSiteProb = 0.75;
             Constants.FragCastLicense = "license.dat";
             for (String task : FragCastWeights.TASKS) {
                 Constants.FragCastFineTuneCmdOpts = "";
@@ -377,7 +363,7 @@ public class FragCastFineTuneCallerTest {
                 assertEquals(decoy, command.lastIndexOf("--decoy-prefix"), task + ": " + command);
                 assertEquals("DECOY_", command.get(decoy + 1), task);
                 assertTrue(command.indexOf("--threads") < decoy
-                        && decoy < command.indexOf("--exclude-in-source-fragments")
+                        && decoy < command.indexOf("--min-site-prob")
                         && decoy < command.indexOf("--license"), task + ": " + command);
 
                 Constants.FragCastFineTuneCmdOpts = "--decoy-prefix XXX_";
@@ -387,7 +373,7 @@ public class FragCastFineTuneCallerTest {
             }
         } finally {
             Constants.decoyPrefix = decoyBefore;
-            Constants.FragCastExcludeInSourceFragments = excludeBefore;
+            Constants.FragCastMinSiteProb = probBefore;
             Constants.FragCastLicense = licenseBefore;
             Constants.FragCastFineTuneCmdOpts = optsBefore;
         }
@@ -451,11 +437,11 @@ public class FragCastFineTuneCallerTest {
     // license and the user's options - so a --custom-mods of the user's own is the one FragCast keeps.
     @Test
     public void everyTaskIsHandedTheCustomModsBeforeTheLicenseAndTheUsersOptions() {
-        Boolean excludeBefore = Constants.FragCastExcludeInSourceFragments;
+        Double probBefore = Constants.FragCastMinSiteProb;
         String licenseBefore = Constants.FragCastLicense;
         String optsBefore = Constants.FragCastFineTuneCmdOpts;
         try {
-            Constants.FragCastExcludeInSourceFragments = true;
+            Constants.FragCastMinSiteProb = 0.75;
             Constants.FragCastLicense = "license.dat";
             Constants.FragCastCustomMods = " " + FragCastModelCallerTest.BIOTIN_LABELS + "\t";
             for (String task : FragCastWeights.TASKS) {
@@ -466,7 +452,7 @@ public class FragCastFineTuneCallerTest {
                 assertEquals(mods, command.lastIndexOf("--custom-mods"), task + ": " + command);
                 assertEquals(FragCastModelCallerTest.BIOTIN_LABELS, command.get(mods + 1), task);
                 assertTrue(command.indexOf("--decoy-prefix") < mods
-                        && command.indexOf("--exclude-in-source-fragments") < mods
+                        && command.indexOf("--min-site-prob") < mods
                         && mods < command.indexOf("--license"), task + ": " + command);
 
                 Constants.FragCastFineTuneCmdOpts = "--custom-mods Mine@K,C(1),,12.0";
@@ -475,7 +461,7 @@ public class FragCastFineTuneCallerTest {
                         overridden.subList(overridden.size() - 2, overridden.size()), task);
             }
         } finally {
-            Constants.FragCastExcludeInSourceFragments = excludeBefore;
+            Constants.FragCastMinSiteProb = probBefore;
             Constants.FragCastLicense = licenseBefore;
             Constants.FragCastFineTuneCmdOpts = optsBefore;
         }

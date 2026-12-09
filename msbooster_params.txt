@@ -128,16 +128,13 @@ FragCastSpecOnnx =                               # supersedes FragCast-Fast: the
 # the run says so rather than overriding it quietly.
 FragCastModelZip =
 
-# Precursors of the library every task leaves out, read from the columns
-# FragSpecLib writes to library.parquet. FragCastExcludeInSourceFragments = true
-# passes --exclude-in-source-fragments, which leaves out the in-source fragments
-# (IsInSourceFragment 1): they elute with their parent peptide. A
-# FragCastMinSiteProb above 0 passes --min-site-prob, which leaves out each
-# precursor with a tagged site localized below it (Localization); a site counts
-# as localized at or above it, and it must be within [0, 1]. FragCast trains on
-# a library without those columns unfiltered, and warns. These are not options
-# of your own: a failed task still costs only that task.
-FragCastExcludeInSourceFragments = false
+# Precursors of the library every task leaves out, read from the Localization
+# column FragSpecLib writes to library.parquet. A FragCastMinSiteProb above 0
+# passes --min-site-prob, which leaves out each precursor with a site localized
+# below it; a site counts as localized at or above it, and it must be within
+# [0, 1]. FragCast trains on a library without the column unfiltered, and warns.
+# It is not an option of your own: a failed task still costs only that task.
+# FragCast leaves the in-source fragments (IsInSourceFragment 1) out by itself.
 FragCastMinSiteProb = 0
 
 # FragCast flags of your own, added after every flag MSBooster passes, so one

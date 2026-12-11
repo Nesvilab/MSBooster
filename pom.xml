@@ -134,6 +134,15 @@
             <groupId>blue.strategic.parquet</groupId>
             <artifactId>parquet-floor</artifactId>
             <version>1.41</version>
+            <exclusions>
+                <!-- parquet-column brings slf4j-api 1.7, which has no binding here: it printed "SLF4J: Failed to
+                     load class org.slf4j.impl.StaticLoggerBinder" and dropped every log. batmass-io holds
+                     slf4j-api 2 and logback, which log parquet's messages too -->
+                <exclusion>
+                    <groupId>org.slf4j</groupId>
+                    <artifactId>slf4j-api</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
     </dependencies>
 

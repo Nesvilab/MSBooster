@@ -36,6 +36,11 @@ public class Print {
     printInfo(message, true);
   }
 
+  /** A problem the run recovers from: skipped work, or a result that may be worse than usual. */
+  public static void printWarn(String message) {
+    myPrint(message, "WARN", true);
+  }
+
   public static void printError(String message) {
     printError(message, true);
   }

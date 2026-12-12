@@ -25,7 +25,6 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static utils.Print.printError;
-import static utils.Print.printInfo;
 
 /**
  * Runs the FragCast Rust predictor (selectable as the FragCast model for spectra/RT/IM).
@@ -159,8 +158,8 @@ public class FragCastModelCaller {
      * {@code --format} or {@code --meta} there breaks the run, since MSBooster reads the library from
      * where it asked FragCast to write it, and FragCast refuses a second {@code --meta}.
      */
-    static List<String> buildLibraryCommand(String inputFile, String outputFile, boolean fast,
-                                            FragCastWeights weights, List<String> libraryArgs) {
+    public static List<String> buildLibraryCommand(String inputFile, String outputFile, boolean fast,
+                                                   FragCastWeights weights, List<String> libraryArgs) {
         List<String> command = buildCommand(inputFile, outputFile, fast, weights);
         command.addAll(libraryArgs);
         command.addAll(libraryCmdOpts());
@@ -180,66 +179,61 @@ public class FragCastModelCaller {
      * to be, the size of a run was reported solely in its post-mortem: a list of 15.8 million
      * precursors looked exactly like one of 61 thousand until the four hours were already spent.
      *
-     * @param libraryArgs appended to FragCast's command line as given (see
-     *                    {@link #buildLibraryCommand}); empty when there is nothing to record
+     * @param command the command {@link #buildLibraryCommand} built; the caller keeps it to name in
+     *                {@link #failure} when the prediction fails
      */
-    public static FragCastProcess.Result predictLibrary(String inputFile, String outputFile,
-                                                        boolean fast, FragCastWeights weights,
-                                                        List<String> libraryArgs)
+    public static FragCastProcess.Result predictLibrary(List<String> command)
             throws IOException, InterruptedException {
-        return FragCastProcess.run(buildLibraryCommand(inputFile, outputFile, fast, weights, libraryArgs),
-                true);
+        return FragCastProcess.run(command, true);
     }
 
     public static String callModel(String inputFile, boolean verbose, boolean fast, FragCastWeights weights) {
-        long startTime = System.nanoTime();
         String predFileString = predictionFile(inputFile, fast, weights);
         try {
             if (Constants.FragCast == null) {
-                printError("path to FragCast executable must be provided (set the FragCast parameter)");
+                printError("Path to the FragCast executable must be provided (set the FragCast parameter)");
                 System.exit(1);
-            }
-            if (verbose) {
-                printInfo("Generating FragCast predictions" + (fast ? " (small/fast Spec model)" : "") +
-                        (weights.isBase() ? "" : " using " + weights));
             }
 
             List<String> command = buildCommand(inputFile, predFileString, fast, weights);
             FragCastProcess.Result result = FragCastProcess.run(command, verbose);
             if (!result.succeeded()) {
-                printError("Abnormal FragCast termination: " + result.exitCode + ", please run the " +
-                        "following command from the command line for more information\n" +
-                        FragCastProcess.displayCommand(command));
-                if (!result.diagnosis().isEmpty()) {
-                    printError(result.diagnosis());
-                }
                 //a quiet call captured its output instead of streaming it, so this is the only place
                 //it can be seen; a verbose one already printed every line as it arrived
                 if (!verbose) {
-                    printError(result.tail(10));
+                    for (String line : result.tail(10)) {
+                        FragCastProcess.echo(line);
+                    }
                 }
+                printError(failure(result, command));
                 System.exit(1);
             }
 
             File predFile = new File(predFileString);
-            if (Files.isReadable(predFile.toPath())) {
-                if (verbose) {
-                    printInfo("Done generating FragCast predictions");
-                }
-            } else {
+            if (!Files.isReadable(predFile.toPath())) {
                 printError("Cannot find FragCast's output. Please rerun MSBooster");
                 System.exit(1);
             }
-        } catch (IOException | InterruptedException e) {
+        } catch (IOException e) {
+            //a wrong FragCast path, most often: "Cannot run program ..." already says what to fix
+            printError("Could not run FragCast: " + e.getMessage());
+            System.exit(1);
+        } catch (InterruptedException e) {
             e.printStackTrace();
             System.exit(1);
         }
-        if (verbose) {
-            long endTime = System.nanoTime();
-            long duration = (endTime - startTime);
-            printInfo("Model running took " + duration / 1000000 + " milliseconds");
-        }
 
         return predFileString;
+    }
+
+    /**
+     * The one line a failed prediction ends the run with: the exit code, the command to run by hand
+     * for FragCast's own account, and what the code means when {@link FragCastProcess.Result#diagnosis}
+     * knows. The command is printed only here, on failure.
+     */
+    public static String failure(FragCastProcess.Result result, List<String> command) {
+        String diagnosis = result.diagnosis();
+        return "FragCast exited with code " + result.exitCode + ": " + FragCastProcess.displayCommand(command) +
+                (diagnosis.isEmpty() ? "" : " - " + diagnosis);
     }
 }

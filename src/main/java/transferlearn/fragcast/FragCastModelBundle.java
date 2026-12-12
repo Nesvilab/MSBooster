@@ -16,7 +16,6 @@ package transferlearn.fragcast;
 
 import allconstants.Constants;
 import allconstants.FragCastWeights;
-import utils.Print;
 
 import java.io.File;
 import java.io.IOException;
@@ -344,9 +343,9 @@ public final class FragCastModelBundle {
      * Unpack {@link Constants#FragCastModelZip}, if one was named, and point the run's FragCast
      * weights at what it holds. Does nothing when no bundle was named.
      *
-     * <p>A property the parameters already name explicitly wins over the bundle, and the run says so
-     * rather than overriding it silently: someone who set {@code FragCastSpecOnnx} by hand alongside
-     * a bundle meant that file, and a bundle that quietly replaced it would be very hard to notice.
+     * <p>A property the parameters already name explicitly wins over the bundle: someone who set
+     * {@code FragCastSpecOnnx} by hand alongside a bundle meant that file, and a bundle that quietly
+     * replaced it would be very hard to notice.
      *
      * @throws IOException if the bundle cannot be read. Naming a bundle is explicit, so an unusable
      *                     one is an error rather than something to carry on past.
@@ -357,25 +356,15 @@ public final class FragCastModelBundle {
             return;
         }
         final File zip = new File(zipPath);
-        final File destDir = unpackDirectory(zip);
-        Print.printInfo("Opening the FragCast model " + zip.getName() + " in " + destDir);
-
-        final FragCastWeights bundled = open(zip, destDir);
+        final FragCastWeights bundled = open(zip, unpackDirectory(zip));
         final FragCastWeights named = FragCastWeights.fromConstants();
 
         for (String task : FragCastWeights.TASKS) {
             final String fromBundle = bundled.forTask(task);
-            if (fromBundle.isEmpty()) {
-                continue;
-            }
-            final String alreadyNamed = named.forTask(task);
-            if (!alreadyNamed.isEmpty()) {
-                Print.printInfo("  keeping the " + task + " model named by " + paramName(task) + " = " +
-                        alreadyNamed + "; the one in " + zip.getName() + " is not used");
+            if (fromBundle.isEmpty() || !named.forTask(task).isEmpty()) {
                 continue;
             }
             setConstant(task, fromBundle);
-            Print.printInfo("  " + task + " model: " + fromBundle);
         }
     }
 
@@ -443,17 +432,6 @@ public final class FragCastModelBundle {
                 break;
             default:
                 break;
-        }
-    }
-
-    private static String paramName(String task) {
-        switch (task) {
-            case "rt":
-                return "FragCastRtOnnx";
-            case "im":
-                return "FragCastImOnnx";
-            default:
-                return "FragCastSpecOnnx";
         }
     }
 }

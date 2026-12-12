@@ -102,7 +102,7 @@ public class FragmentAnnotationParser {
                 fragmentIonType = "unknown";
                 break;
             default:
-                utils.Print.printError(annotation + " not supported for parsing. Exiting");
+                utils.Print.printError(annotation + " not supported for parsing");
                 System.exit(1);
         }
 
@@ -209,7 +209,7 @@ public class FragmentAnnotationParser {
                             charI++;
                         }
                     } else {
-                        utils.Print.printError(currentChar + " not recognized. Exiting");
+                        utils.Print.printError(currentChar + " not recognized");
                         System.exit(1);
                     }
                 }

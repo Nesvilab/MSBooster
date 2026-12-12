@@ -488,8 +488,8 @@ public class FragCastPredictorTest {
     // What was broken: the flag was read into MSBooster's own modification tables and never reached
     // FragCast. Run the way FragPipe runs it, with a parameter file whose line is empty, the flag is
     // what FragCast is started with. The FragCast named here does not exist, so the run ends where it
-    // tries to start it; the custom mods' isotope composition is passed over by MSBooster's own
-    // reading of them on the way.
+    // tries to start it, with one error line and exit code 1; the custom mods' isotope composition is
+    // passed over by MSBooster's own reading of them on the way.
     @Test
     public void theCustomModsFlagIsWhatTheLibraryPredictionIsStartedWith() throws Exception {
         File list = peptideList("PEPC[463.2366]TIDEK2", "PEPC[469.2742]TIDEK2");
@@ -501,19 +501,24 @@ public class FragCastPredictorTest {
         //main installs both for the whole JVM, and the flag rebuilds the modification tables
         Thread.UncaughtExceptionHandler handler = Thread.getDefaultUncaughtExceptionHandler();
         java.util.Locale locale = java.util.Locale.getDefault();
+        java.io.PrintStream stdout = System.out;
+        java.io.ByteArrayOutputStream printed = new java.io.ByteArrayOutputStream();
         try (testutils.PtmTables tables = testutils.PtmTables.take();
              ExitTrap trap = ExitTrap.install()) {
-            java.io.IOException e = assertThrows(java.io.IOException.class,
+            System.setOut(new java.io.PrintStream(printed, true, StandardCharsets.UTF_8));
+            assertEquals(1, assertThrows(ExitTrap.ExitCalled.class,
                     () -> FragCastPredictor.main(new String[] {"--paramsList", params.getPath(),
                             "--peptide-list-to-predict", list.getPath(),
                             "--output-dir", out.getPath(), "--basename", "lib",
-                            "--custom-mods", BIOTIN_LABELS}));
-            assertTrue(e.getMessage().contains("no-such-fragcast"),
-                    "the run did not get as far as starting FragCast: " + e.getMessage());
+                            "--custom-mods", BIOTIN_LABELS})).status);
+            String said = printed.toString(StandardCharsets.UTF_8);
+            assertTrue(said.contains("[ERROR] - Could not run FragCast: ") && said.contains("no-such-fragcast"),
+                    "the run did not get as far as starting FragCast: " + said);
             assertEquals(BIOTIN_LABELS, allconstants.Constants.FragCastCustomMods);
             assertEquals(Arrays.asList("--custom-mods", BIOTIN_LABELS),
                     modelcallers.FragCastProcess.customModsArgs());
         } finally {
+            System.setOut(stdout);
             Thread.setDefaultUncaughtExceptionHandler(handler);
             java.util.Locale.setDefault(locale);
         }

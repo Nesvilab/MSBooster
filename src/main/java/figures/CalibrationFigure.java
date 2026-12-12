@@ -22,7 +22,6 @@ import org.knowm.xchart.style.Styler;
 import org.knowm.xchart.style.markers.SeriesMarkers;
 import readers.datareaders.MzmlReader;
 import utils.NumericUtils;
-import utils.Print;
 
 import java.awt.Color;
 import java.io.File;
@@ -124,8 +123,8 @@ public class CalibrationFigure {
                 } catch (Exception ignored) {}
             }
         }
+        //too narrow an x-value range to plot
         if (NumericUtils.massesCloseEnough(minVal, maxVal)) { //not masses but just functioning as comparing numbers
-            Print.printInfo("[" + minVal + ", " + maxVal + "] is too narrow an x-value range to plot. Skipping");
             return curves;
         }
 

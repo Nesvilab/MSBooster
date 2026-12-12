@@ -53,7 +53,7 @@ class MainClassFatalTest {
 
         String[] printed = printFatal(e);
         assertTrue(printed[0].contains("[ERROR] - No spectra model called PredFull"), printed[0]);
-        assertTrue(printed[0].contains("[ERROR] - Exiting"), printed[0]);
+        assertEquals(1, printed[0].split("\\R").length, "one line: " + printed[0]);
         assertEquals("", printed[1], "no stack trace for a message to the user");
 
         assertThrows(FatalException.class,
@@ -93,7 +93,7 @@ class MainClassFatalTest {
 
         assertTrue(printed[0].contains("[ERROR] - MSBooster could not read the predictions of Koina model X"),
                 printed[0]);
-        assertTrue(printed[0].contains("[ERROR] - Exiting"), printed[0]);
+        assertEquals(1, printed[0].split("\\R").length, "one line: " + printed[0]);
         assertEquals("", printed[1], "no stack trace for a message to the user");
     }
 

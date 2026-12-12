@@ -29,6 +29,7 @@ import java.util.regex.Pattern;
 
 import static utils.Print.printError;
 import static utils.Print.printInfo;
+import static utils.Print.printWarn;
 
 /**
  * The one place a FragCast child process is started, shared by prediction
@@ -54,18 +55,18 @@ import static utils.Print.printInfo;
  *       exit code of 0 and no model.</li>
  * </ul>
  *
- * <p>All FragCast output — including the metrics — goes to stderr, so the two streams are merged and
- * every line is captured for the caller to parse. Nothing here calls {@code System.exit}: it returns
- * the exit code and lets the caller decide whether a failure is fatal.
+ * <p>All FragCast output goes to stderr, so the two streams are merged and every line is captured
+ * for the caller to parse. Nothing here calls {@code System.exit}: it returns the exit code and lets
+ * the caller decide whether a failure is fatal.
  */
 public class FragCastProcess {
     /**
      * FragCast's own log prefix: {@code [2026-08-23 12:19:31 INFO] }.
      *
-     * <p>Echoing a line whole prints two timestamps and two level tags, the second of them wrong -
-     * every line goes out under MSBooster's own {@code [INFO]}, so FragCast's warnings arrive
-     * labelled as information. The one that matters says a library is too large to finish, and it
-     * has to look like a warning. DIA-NN needs none of this because it stamps nothing itself.
+     * <p>Echoing a line whole prints two timestamps and two level tags. {@link #echo} prints the
+     * message once, under MSBooster's own stamp at the level FragCast gave it ({@link #level}), so a
+     * FragCast warning - the one that matters says a library is too large to finish - still reads
+     * as a warning. DIA-NN needs none of this because it stamps nothing itself.
      */
     private static final java.util.regex.Pattern LOG_PREFIX = java.util.regex.Pattern.compile(
             "^\\[\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2} (TRACE|DEBUG|INFO|WARN|ERROR)]\\s?(.*)$");
@@ -77,21 +78,31 @@ public class FragCastProcess {
     }
 
     /**
-     * Whether this line should print as a problem rather than as information. Only FragCast's own
-     * levels decide: a line it did not stamp - a panic, an allocation failure - is passed through as
-     * it came, and the exit code the caller reports is what says the run failed.
+     * The level this line prints at on MSBooster's console: {@code WARN} or {@code ERROR} for a
+     * line FragCast stamped so, {@code ERROR} for the unstamped {@code error: <message>} line its
+     * main prints when it stops, and {@code INFO} for everything else. Any other line it did not
+     * stamp - a panic, an allocation failure - is passed through as information, and the exit code
+     * the caller reports is what says the run failed.
      */
-    static boolean isProblem(String line) {
+    static String level(String line) {
         java.util.regex.Matcher m = LOG_PREFIX.matcher(line);
-        return m.matches() && ("WARN".equals(m.group(1)) || "ERROR".equals(m.group(1)));
+        if (m.matches()) {
+            return "WARN".equals(m.group(1)) || "ERROR".equals(m.group(1)) ? m.group(1) : "INFO";
+        }
+        return line.startsWith("error: ") ? "ERROR" : "INFO";
     }
 
     /** Put one line of FragCast's output on the console, at its own level. */
-    private static void echo(String line) {
-        if (isProblem(line)) {
-            printError(message(line));
-        } else {
-            printInfo(message(line));
+    static void echo(String line) {
+        switch (level(line)) {
+            case "WARN":
+                printWarn(message(line));
+                break;
+            case "ERROR":
+                printError(message(line));
+                break;
+            default:
+                printInfo(message(line));
         }
     }
 
@@ -172,10 +183,9 @@ public class FragCastProcess {
             }
         }
 
-        /** The last {@code n} lines, for an error message that points at the real failure. */
-        public String tail(int n) {
-            return String.join(System.lineSeparator(),
-                    output.subList(Math.max(0, output.size() - n), output.size()));
+        /** The last {@code n} lines, to show a failure whose output was not echoed as it arrived. */
+        public List<String> tail(int n) {
+            return output.subList(Math.max(0, output.size() - n), output.size());
         }
     }
 
@@ -267,9 +277,6 @@ public class FragCastProcess {
         String modelDir = resolveModelDir();
         if (modelDir != null && !modelDir.isEmpty()) {
             env.put("FRAGCAST_MODEL_DIR", modelDir);
-            if (verbose) {
-                printInfo("Using FragCast model directory " + modelDir);
-            }
         }
         env.put("OMP_NUM_THREADS", "1");
         env.put("OPENBLAS_NUM_THREADS", "1");
@@ -278,9 +285,6 @@ public class FragCastProcess {
             env.remove(var);
         }
 
-        if (verbose) {
-            printInfo(displayCommand(command));
-        }
         builder.redirectErrorStream(true);
         Process process = builder.start();
 

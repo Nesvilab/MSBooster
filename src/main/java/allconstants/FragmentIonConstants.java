@@ -119,7 +119,8 @@ public class FragmentIonConstants implements ConstantsInterface {
                 fg[1].add("unknown");
                 break;
             default: //custom
-                printError("Custom fragment groups not yet supported. Exiting");
+                printError("divideFragments must be 0 to 5, not " + divideFragments +
+                        ": custom fragment groups are not supported yet");
                 System.exit(1);
                 String[] splits = customFragmentGroups.split(";");
                 fg = new TreeSet[splits.length];

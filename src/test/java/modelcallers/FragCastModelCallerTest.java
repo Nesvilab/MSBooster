@@ -535,4 +535,21 @@ public class FragCastModelCallerTest {
             }
         }
     }
+
+    // A failed rescoring prediction ends the run with one line: the code, the command to run by hand,
+    // and what the code means when that is known. The command is printed nowhere else.
+    @Test
+    public void aFailedPredictionIsOneLineWithTheCommand() {
+        List<String> command = List.of("fragcast", "--task", "build-library", "--in", "spectraRT.tsv");
+
+        assertEquals("FragCast exited with code 42: fragcast --task build-library --in spectraRT.tsv",
+                FragCastModelCaller.failure(new FragCastProcess.Result(42, List.of("something went wrong")),
+                        command));
+
+        String killed = FragCastModelCaller.failure(new FragCastProcess.Result(137, List.of()), command);
+        assertTrue(killed.startsWith("FragCast exited with code 137: fragcast --task build-library "
+                + "--in spectraRT.tsv - "), killed);
+        assertTrue(killed.contains("memory"), killed);
+        assertFalse(killed.contains("\n"), killed);
+    }
 }

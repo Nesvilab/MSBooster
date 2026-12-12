@@ -67,7 +67,7 @@ public class MassCalculator {
                 } else if (lineSplit[2].equals("ox")) {
                     oxidationLosses.add(lineSplit[0]);
                 } else {
-                    printError(lineSplit[2] + " is an unrecognized type of loss. Exiting.");
+                    printError(lineSplit[2] + " is an unrecognized type of loss");
                     System.exit(1);
                 }
             }
@@ -569,7 +569,7 @@ public class MassCalculator {
                     break;
                 default:
                     mz = 0f;
-                    printError(fap.fragmentIonType + " is not supported. Exiting");
+                    printError(fap.fragmentIonType + " is not supported");
                     System.exit(1);
             }
 
@@ -702,7 +702,7 @@ public class MassCalculator {
             } else if (mode.equals("default")) {
                 possibleFragmentIons("");
             } else {
-                printError(mode + " not supported for mz annotation. Exiting");
+                printError(mode + " not supported for mz annotation");
                 System.exit(1);
             }
         }

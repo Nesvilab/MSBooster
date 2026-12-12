@@ -32,12 +32,13 @@ import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static utils.NumericUtils.doubleToFloat;
 import static utils.NumericUtils.getRanks;
 import static utils.Print.printError;
-import static utils.Print.printInfo;
+import static utils.Print.printWarn;
 
 public class MzmlScanNumber {
     final int scanNum;
@@ -57,6 +58,9 @@ public class MzmlScanNumber {
     public static float[] zeroFloatArray = new float[]{0};
     public static String[] zeroStringArray = new String[]{""};
     public AtomicInteger skippedPSMs = new AtomicInteger(0);
+    //scans are read on many threads, and more than one can see useIM true before any sets it false:
+    //the missing-ion-mobility warning is printed once per run, not once per thread that gets there
+    private static final AtomicBoolean imMissingReported = new AtomicBoolean(false);
 
     //this version if creating from mzml scan number
     public MzmlScanNumber(IScan scan) throws FileParsingException {
@@ -75,7 +79,9 @@ public class MzmlScanNumber {
             try {
                 this.IM = scan.getIm().floatValue();
             } catch (Exception e) {
-                printInfo("Ion mobility values not found in data files, setting useIM to false.");
+                if (imMissingReported.compareAndSet(false, true)) {
+                    printWarn("Ion mobility values not found in data files, setting useIM to false.");
+                }
                 Constants.useIM = false;
             }
         }
@@ -124,7 +130,7 @@ public class MzmlScanNumber {
 
     /**
      * @param isf         MSFragger's in-source fragment annotation of this PSM, or null when it is not one
-     * @param isfOverride finds the parent prediction of an ISF PSM and counts it; may be null only when {@code isf} is
+     * @param isfOverride finds the parent prediction of an ISF PSM; may be null only when {@code isf} is
      */
     public PeptideObj setPeptideObject(PeptideFormatter name, int rank, int targetORdecoy, String escore,
                                        PredictionEntryHashMap allPreds, boolean set,
@@ -155,7 +161,7 @@ public class MzmlScanNumber {
         //cover every PSM in the pin (the library is not a superset of the search results). Degrade
         //gracefully instead of dereferencing null and calling System.exit(1): build a zero-vector
         //PeptideObj (so nothing matches, similarity 0) and tally it as a skipped PSM. The count is
-        //reported once at the end ("had N PSMs whose precursors are not in the predictions").
+        //reported once at the end, as the warning "<pin>: N PSMs have no prediction".
         if (predictionEntry == null) {
             newPepObj = new PeptideObj(this, name.getBaseCharge(), rank, targetORdecoy, escore,
                     zeroFloatArray, zeroFloatArray, zeroStringArray, predRT, 0f, false);
@@ -275,14 +281,11 @@ public class MzmlScanNumber {
     } //arraylist now, not hashmap
 
     public PeptideObj getPeptideObject(String name) {
-        PeptideObj returnedP = null;
-
         for (PeptideObj p : peptideObjects) {
             if (p.name.equals(name)) {
                 return p;
             }
         }
-        printInfo("no peptideObj with name " + name + ", returning null");
-        return returnedP; //only if peptide name not there
+        return null; //only if peptide name not there
     }
 }

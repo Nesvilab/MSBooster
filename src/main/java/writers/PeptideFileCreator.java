@@ -86,8 +86,13 @@ public class PeptideFileCreator {
                 modelFormat.equals("alphapeptdeep");
         //what a Koina model is sent of the PSMs, and what is left out, counted over every pin
         KoinaPreCheck preCheck = koinaSpec != null ? new KoinaPreCheck(koinaSpec) : null;
+        //the files of a default rescoring run, which says nothing about writing them; the other formats keep
+        //their lines
+        boolean quiet = modelFormat.equals("createFull") || modelFormat.equals("FragCast");
 
-        printInfo("Creating input file for " + modelFormat);
+        if (!quiet) {
+            printInfo("Creating input file for " + modelFormat);
+        }
         List<Future> futureList = new ArrayList<>();
         ExecutorService executorService = usesFoundUnimods ? Executors.newSingleThreadExecutor() :
                 MainClass.executorService;
@@ -154,7 +159,9 @@ public class PeptideFileCreator {
             hSetHits.addAll(pinHits.get(i));
             pinHits.set(i, null);
         }
-        printInfo(hSetHits.size() + " precursors for prediction");
+        if (!quiet) {
+            printInfo(hSetHits.size() + " precursors for prediction");
+        }
         if (preCheck != null) {
             preCheck.report(hSetHits.size());
             //a model that can take none of the PSMs ends the run here, before a request is written
@@ -290,7 +297,6 @@ public class PeptideFileCreator {
                         //against its full UniMod table: for rescoring as the PSM's key (getBase), for a
                         //library with the pin's n and c terminal markers (getLibraryInput). hSetHits is
                         //already "peptide<TAB>charge".
-                        printInfo("Writing FragCast input file");
                         myWriter = new FileWriter(outfile);
                         myWriter.write(Boolean.TRUE.equals(Constants.createPredFileOnly)
                                 ? "peptide" + "\t" + "charge" + "\t" + "proteins\n"
@@ -329,7 +335,6 @@ public class PeptideFileCreator {
                         myWriter.close();
                         break;
                     case "createFull":
-                        printInfo("Writing createFull input file");
                         myWriter = new FileWriter(outfile);
                         for (String hSetHit : hSetHits) {
                             myWriter.write(hSetHit + "\n");
@@ -344,13 +349,15 @@ public class PeptideFileCreator {
                 }
             }
 
-            long endTime = System.nanoTime();
-            long duration = (endTime - startTime);
-            printInfo(modelFormat + " input file generation took " + duration / 1000000 +" milliseconds");
+            if (!quiet) {
+                long endTime = System.nanoTime();
+                long duration = (endTime - startTime);
+                printInfo(modelFormat + " input file generation took " + duration / 1000000 + " milliseconds");
+            }
             if (KoinaModels.contains(modelFormat)) {
                 printInfo("Input files in " + filename);
                 Constants.JsonDirectory = filename;
-            } else {
+            } else if (!quiet) {
                 printInfo("Input file at " + outfile);
             }
             //return fasta; //save fasta for later

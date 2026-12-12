@@ -40,6 +40,7 @@ import java.util.concurrent.Future;
 import static peptideptmformatting.PTMhandler.setUnimodObo;
 import static peptideptmformatting.PTMhandler.withoutTerminalMarkers;
 import static utils.Print.printInfo;
+import static utils.Print.printWarn;
 
 public class LibraryTsvReader implements LibraryPredictionMapper {
 
@@ -191,7 +192,7 @@ public class LibraryTsvReader implements LibraryPredictionMapper {
             }
         }
         if (!leftOut.isEmpty()) {
-            printInfo("Warning: " + leftOut.size() + " modified sequences of " + library.getFileName() +
+            printWarn(leftOut.size() + " modified sequences of " + library.getFileName() +
                     " have two mods in a row on one residue or terminus, such as " + leftOut.iterator().next() +
                     ", which batmass-io cannot read. They get no prediction.");
         }

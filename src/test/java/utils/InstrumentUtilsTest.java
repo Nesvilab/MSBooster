@@ -15,14 +15,9 @@
 package utils;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import allconstants.Constants;
-import java.io.ByteArrayOutputStream;
-import java.io.PrintStream;
 import java.lang.reflect.Proxy;
-import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -34,11 +29,10 @@ import umich.ms.fileio.filetypes.LCMSDataSource;
 
 // getInstrument reads the instrument model and analyzer from the run header of the first mzML. The header
 // MSFragger writes for an Orbitrap Astral Zoom .raw reads back as model "Model N/A" with an empty analyzer,
-// and the log said only "Could not detect instrument type", which hid what was read.
+// which matches no keyword and falls back to QE.
 class InstrumentUtilsTest {
 
     private String originalInstrument;
-    private String printed;
 
     @BeforeEach
     void forgetTheDetectedInstrument() {
@@ -59,38 +53,32 @@ class InstrumentUtilsTest {
 
         assertEquals("THERMOTOF", getInstrument(scansWith(instrument)));
         assertEquals("THERMOTOF", Constants.instrument);
-        assertTrue(printed.contains("Instrument detected: Astral"), printed);
     }
 
     // What batmass-io 1.38.x reads from MSFragger's mzML of an Orbitrap Astral Zoom run.
     @Test
-    void theLogNamesTheModelAndAnalyzerThatMatchedNothing() {
+    void aModelAndAnalyzerThatMatchNothingFallBackToQe() {
         Instrument instrument = new Instrument("Vendor N/A", "Model N/A", "");
 
         assertEquals("QE", getInstrument(scansWith(instrument)));
         assertEquals("QE", Constants.instrument);
-        assertTrue(printed.contains("Could not detect instrument type from model [Model N/A], analyzer []. "
-                + "Setting to QE. If a different instrument was used, specify using '--instrument' via the "
-                + "command line or 'instrument=' in the param file."), printed);
     }
 
     @Test
-    void aNullAnalyzerFallsBackToQeAndTheLogNamesTheModel() {
+    void aNullAnalyzerFallsBackToQe() {
         Instrument instrument = new Instrument();
         instrument.setAnalyzer(null);
 
         assertEquals("QE", getInstrument(scansWith(instrument)));
         assertEquals("QE", Constants.instrument);
-        assertTrue(printed.contains("from model [Model N/A], analyzer []. Setting to QE."), printed);
     }
 
     // A run header without a componentList leaves the analyzer at its placeholder.
     @Test
-    void theLogNamesTheAnalyzerPlaceholder() {
+    void theAnalyzerPlaceholderFallsBackToQe() {
         Instrument instrument = new Instrument("Vendor N/A", "Model N/A", "Analyzer N/A");
 
         assertEquals("QE", getInstrument(scansWith(instrument)));
-        assertTrue(printed.contains("from model [Model N/A], analyzer [Analyzer N/A]. Setting to QE."), printed);
     }
 
     // A keyword in the analyzer alone still decides, as it did before.
@@ -99,7 +87,6 @@ class InstrumentUtilsTest {
         Instrument instrument = new Instrument("Bruker", "Model N/A", "timsTOF");
 
         assertEquals("TIMSTOF", getInstrument(scansWith(instrument)));
-        assertTrue(printed.contains("Instrument detected: TIMSTOF"), printed);
     }
 
     // A null model used to throw on the first keyword check and fall back to QE.
@@ -108,20 +95,17 @@ class InstrumentUtilsTest {
         Instrument instrument = new Instrument("Bruker", null, "timsTOF");
 
         assertEquals("TIMSTOF", getInstrument(scansWith(instrument)));
-        assertTrue(printed.contains("Instrument detected: TIMSTOF"), printed);
     }
 
     @Test
     void aRunWithoutAnInstrumentFallsBackToQe() {
         assertEquals("QE", getInstrument(scansWith(null)));
-        assertTrue(printed.contains("from model [], analyzer []. Setting to QE."), printed);
     }
 
     // The scans of an MGF input (MzmlReader(MgfFileReader)) are null.
     @Test
     void noScansFallBackToQe() {
         assertEquals("QE", getInstrument(null));
-        assertTrue(printed.contains("from model [], analyzer []. Setting to QE."), printed);
     }
 
     @Test
@@ -130,13 +114,10 @@ class InstrumentUtilsTest {
 
         assertEquals("LUMOS", getInstrument(scansWith(new Instrument("Thermo", "Orbitrap Astral", null))));
         assertEquals("LUMOS", Constants.instrument);
-        assertFalse(printed.contains("Instrument detected"), printed);
     }
 
-    private String getInstrument(ScanCollectionDefault scans) {
-        String[] instrument = new String[1];
-        printed = stdout(() -> instrument[0] = InstrumentUtils.getInstrument(scans));
-        return instrument[0];
+    private static String getInstrument(ScanCollectionDefault scans) {
+        return InstrumentUtils.getInstrument(scans);
     }
 
     // scans whose run header holds this instrument, or no instrument when it is null. Parsing the run
@@ -159,17 +140,5 @@ class InstrumentUtilsTest {
         ScanCollectionDefault scans = new ScanCollectionDefault(true);
         scans.setDataSource(source);
         return scans;
-    }
-
-    private static String stdout(Runnable code) {
-        PrintStream out = System.out;
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        try {
-            System.setOut(new PrintStream(bytes, true, StandardCharsets.UTF_8));
-            code.run();
-        } finally {
-            System.setOut(out);
-        }
-        return bytes.toString(StandardCharsets.UTF_8);
     }
 }

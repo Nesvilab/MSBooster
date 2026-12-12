@@ -271,15 +271,7 @@ public class Helpers {
         try (Statement stmt = conn.createStatement()) {
             loadMapping(conn, stmt, protToGene);
             final Path library = Paths.get(tsv).toAbsolutePath();
-            final File parquetFile = new File(parquet);
-            //Said out loud and by file name: on a FASTA-scale library it is minutes with nothing
-            //else printed.
-            Print.printInfo("Converting parquet to library.tsv format: reading " +
-                    parquetFile.getAbsolutePath() + " (" + fileSize(parquetFile) + ") and writing " + library);
-            final long startTime = System.nanoTime();
             stmt.execute(libraryCopy(stmt, parquet, library, true));
-            Print.printInfo("Writing " + library + " (" + fileSize(library.toFile()) + ") took " +
-                    (System.nanoTime() - startTime) / 1000000 + " milliseconds");
         }
     }
 
@@ -329,7 +321,6 @@ public class Helpers {
         try (ResultSet check = stmt.executeQuery("SELECT COUNT(*) FROM mapping")) {
             check.next();
             if (check.getLong(1) == 0) {
-                Print.printInfo("Loading fasta to sql");
                 conn.setAutoCommit(false);
                 try (PreparedStatement pstmt = conn.prepareStatement("INSERT INTO mapping VALUES (?, ?)")) {
                     int count = 0;
@@ -616,7 +607,6 @@ public class Helpers {
      * the same {@code proteins} column, so it is the same question asked of a different container.
      */
     public static HashMap<String, String> mapProteinsListToGenes(String peptideListPath, HashMap<String, String> protToGene) {
-        Print.printInfo("Mapping peptide list's proteins to genes");
         HashMap<String, String> finalMap = new HashMap<>();
 
         try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
@@ -654,8 +644,6 @@ public class Helpers {
         } catch (SQLException e) {
             throw new RuntimeException(e);
         }
-
-        Print.printInfo("Mapped " + finalMap.size() + " protein labels to gene labels");
         return finalMap;
     }
 

@@ -4,6 +4,7 @@ import allconstants.*;
 import citations.KoinaCitation;
 import features.spectra.MassCalculator;
 import peptideptmformatting.PTMhandler;
+import utils.FatalException;
 import utils.Model;
 import utils.NumericUtils;
 
@@ -19,7 +20,6 @@ import java.util.stream.Collectors;
 
 import static peptideptmformatting.PTMhandler.tmtMasses;
 import static utils.Print.printError;
-import static utils.Print.printInfo;
 
 public class ParameterUtils {
     static void printHelpMessage() {
@@ -86,7 +86,6 @@ public class ParameterUtils {
         String line;
         boolean ppmToDa = false; //set Da tolernace once all parameters read in. No guarantee which param is read first
         BufferedReader reader = new BufferedReader(new FileReader(params.get("fragger")));
-        printInfo("Reading " + params.get("fragger"));
         while ((line = reader.readLine()) != null) {
             //split on the first "=" only. Values may contain "=" themselves,
             //such as the site specifiers in mass_offsets_detailed (e.g. 422.16238(aa=KYS))
@@ -215,8 +214,6 @@ public class ParameterUtils {
                         Double varmod = Double.valueOf(val.trim().split(" ")[0]);
                         for (double potentialTmtMass : tmtMasses) {
                             if (NumericUtils.massesCloseEnough(varmod, potentialTmtMass)) {
-                                printInfo("TMT/iTRAQ mass detected in fragger.params as variable modification: " +
-                                        potentialTmtMass);
                                 PTMhandler.setIsobaricLabel(potentialTmtMass);
                                 ModelCollections.rtCollection = "isolabel";
                                 ModelCollections.ms2Collection = "isolabel";
@@ -227,8 +224,6 @@ public class ParameterUtils {
                         for (double potentialTmtMass : tmtMasses) {
                             double fixedMod = Double.parseDouble(val);
                             if (NumericUtils.massesCloseEnough(fixedMod, potentialTmtMass)) {
-                                printInfo("TMT/iTRAQ mass detected in fragger.params as fixed modification: " +
-                                        potentialTmtMass);
                                 PTMhandler.setIsobaricLabel(potentialTmtMass);
                                 ModelCollections.rtCollection = "isolabel";
                                 ModelCollections.ms2Collection = "isolabel";
@@ -246,7 +241,6 @@ public class ParameterUtils {
             Constants.matchWithDaltonsAux = true;
             Constants.matchWithDaltonsDefault = true;
             Constants.DaTolerance = tol;
-            printInfo("Using Dalton tolerance of " + Constants.DaTolerance + " Da");
         } else {
             if (tol >= 100f) {
                 params.put("lowResppmTolerance", String.valueOf(tol));
@@ -329,7 +323,7 @@ public class ParameterUtils {
             }
             if (!fields.contains(key) && !fieldsFragmentIon.contains(key) &&
                     !fieldsNCE.contains(key) && !fieldsModelCollections.contains(key)) {
-                throw new Exception(entry.getKey() + " is not a valid parameter");
+                throw new FatalException(entry.getKey() + " is not a valid parameter");
             } else if (fields.contains(key)) {
                 Field field = Constants.class.getField(key);
                 updateField(field, entry.getValue(), c);

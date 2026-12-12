@@ -60,7 +60,8 @@ public class ModelCollections implements ConstantsInterface {
             case "isolabel":
                 return isolabelRTmodels;
             default:
-                Print.printError(rtCollection + " is not a supported collection. Exiting");
+                Print.printError(rtCollection + " is not an RT model collection (rtCollection). Choose general or " +
+                        "isolabel");
                 System.exit(1);
                 return new ArrayList<>();
         }
@@ -76,7 +77,8 @@ public class ModelCollections implements ConstantsInterface {
             case "timstof":
                 return timstofMS2models;
             default:
-                Print.printError(ms2Collection + " is not a supported collection. Exiting");
+                Print.printError(ms2Collection + " is not an MS2 model collection (ms2Collection). Choose general, " +
+                        "isolabel, hla or timstof");
                 System.exit(1);
                 return new ArrayList<>();
         }
@@ -86,7 +88,7 @@ public class ModelCollections implements ConstantsInterface {
             case "general":
                 return generalIMmodels;
             default:
-                Print.printError(imCollection + " is not a supported collection. Exiting");
+                Print.printError(imCollection + " is not an IM model collection (imCollection). Choose general");
                 System.exit(1);
                 return new ArrayList<>();
         }

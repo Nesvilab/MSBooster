@@ -16,6 +16,7 @@ import readers.datareaders.MzmlReader;
 import readers.predictionreaders.KoinaLibReader;
 import readers.predictionreaders.LibraryPredictionMapper;
 import umich.ms.fileio.exceptions.FileParsingException;
+import utils.FatalException;
 import utils.Model;
 import utils.MyFileUtils;
 import writers.MgfFileWriter;
@@ -450,7 +451,7 @@ public class MainUtils {
         String[] featuresArray = Constants.features.replaceAll("\\s", "").split(",");
         for (String f : featuresArray) {
             if (!Constants.allowedFeatures.contains(f.trim())) {
-                throw new IllegalArgumentException(f + " is not an allowed feature. " +
+                throw new FatalException(f + " is not an allowed feature. " +
                         "Please choose from the following: " + Constants.allowedFeatures);
             }
         }
@@ -614,9 +615,8 @@ public class MainUtils {
                         //both Spec variants come from the same executable and read the same input
                         //file format; only the --fast flag at call time differs
                         if (Constants.FragCast == null) {
-                            throw new IllegalArgumentException("path to FragCast executable must be provided");
+                            throw new FatalException("Path to the FragCast executable must be provided");
                         }
-                        printInfo("Generating input file for " + currentModel);
                         PeptideFileCreator.createPeptideFile(pmMatcher, Constants.spectraRTPrefix + ".tsv",
                                 FragCastModels.CONFORMER);
                         break;

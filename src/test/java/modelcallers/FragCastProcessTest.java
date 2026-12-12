@@ -100,20 +100,31 @@ public class FragCastProcessTest {
     }
 
     @Test
-    public void aWarningPrintsAsAProblemAndInformationDoesNot() {
-        assertTrue(FragCastProcess.isProblem("[2026-08-23 10:17:37 WARN] Nothing is written until the whole library is built"));
-        assertTrue(FragCastProcess.isProblem("[2026-08-23 10:17:37 ERROR] build-library: read ONNX weights"));
-        assertTrue(!FragCastProcess.isProblem("[2026-08-23 12:19:31 INFO] Predicting: 10%"));
-        assertTrue(!FragCastProcess.isProblem("[2026-08-23 12:19:31 DEBUG] bucket lv=12"));
+    public void aLinePrintsAtTheLevelFragCastStampedItWith() {
+        assertEquals("WARN", FragCastProcess.level(
+                "[2026-08-23 10:17:37 WARN] Nothing is written until the whole library is built"));
+        assertEquals("ERROR", FragCastProcess.level(
+                "[2026-08-23 10:17:37 ERROR] build-library: read ONNX weights"));
+        assertEquals("INFO", FragCastProcess.level("[2026-08-23 12:19:31 INFO] Predicting: 10%"));
+        assertEquals("INFO", FragCastProcess.level("[2026-08-23 12:19:31 DEBUG] bucket lv=12"));
     }
 
-    // A line FragCast did not stamp - a panic, an allocation failure, anything on plain stderr - is
-    // printed exactly as it came. Guessing at a level for it would either hide it or cry wolf.
+    // The line FragCast's main stops with carries no stamp, but it is the error that ends the run.
+    @Test
+    public void theFatalErrorLinePrintsAsAnError() {
+        String fatal = "error: --custom-mods: custom mod 'BiotinTagH@C': bad mass 'x'";
+        assertEquals("ERROR", FragCastProcess.level(fatal));
+        assertEquals(fatal, FragCastProcess.message(fatal), "relayed as FragCast printed it");
+    }
+
+    // Any other line FragCast did not stamp - a panic, an allocation failure, anything on plain
+    // stderr - is printed exactly as it came. Guessing at a level for it would either hide it or cry
+    // wolf.
     @Test
     public void anUnstampedLineIsPassedThroughUntouched() {
         String raw = "memory allocation of 1610612736 bytes failed";
         assertEquals(raw, FragCastProcess.message(raw));
-        assertTrue(!FragCastProcess.isProblem(raw));
+        assertEquals("INFO", FragCastProcess.level(raw));
 
         assertEquals("", FragCastProcess.message(""));
         assertEquals("[not a log line]", FragCastProcess.message("[not a log line]"));
@@ -128,7 +139,7 @@ public class FragCastProcessTest {
 
     // --- the command as it is printed ---------------------------------------------------
 
-    // A failed rescoring prediction asks the user to run the printed command themselves. Every
+    // A failed rescoring prediction prints the command for the user to run themselves. Every
     // --custom-mods string carries ( ) ; and , - joined as they stand, a shell reads those as syntax
     // and the pasted command never reaches FragCast. Each such argument is quoted, as are a path with
     // a space and an empty decoy tag, which unquoted would vanish and shift every argument after it.

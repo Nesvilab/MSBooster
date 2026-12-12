@@ -25,8 +25,8 @@ import transferlearn.fragcast.FragCastModelBundle;
 import java.io.File;
 import java.io.IOException;
 
-import static utils.Print.printError;
 import static utils.Print.printInfo;
+import static utils.Print.printWarn;
 
 /**
  * Fine-tunes FragCast on a spectral library the user supplies, locally.
@@ -46,8 +46,7 @@ import static utils.Print.printInfo;
  * held-out slice, so nothing here sets a training-set floor, an improvement threshold or a holdout
  * fraction - each of those would override a decision already made, with a number MSBooster invented,
  * and would leave the user asking for a fine-tuned model and silently getting the pretrained one.
- * The metrics FragCast reports are printed for the run log; the only thing checked is that there is
- * a weights file to name.
+ * The only thing checked is that there is a weights file to name.
  *
  * <p>The supplied library's targets are taken as they stand, which puts one thing in the user's
  * hands: {@code NormalizedRetentionTime} is trained on directly, so a library holding gradient
@@ -103,8 +102,8 @@ public class FragCastTransferLearner {
      */
     public static FragCastWeights fineTuneAll(FragCastWeights before, File trainLibrary, File dir,
                                               boolean fast) throws CmdOptsFailure {
-        //echoed rather than captured: FragCast logs a line per epoch, and fine-tuning is long enough
-        //that a silent one cannot be told from a stalled one
+        //echoed rather than captured: FragCast's warnings, its errors and the lines naming the weights
+        //it read and wrote are the task's run log
         return fineTuneAll(before, trainLibrary, dir, fast,
                 job -> FragCastFineTuneCaller.fineTune(job, true));
     }
@@ -114,48 +113,73 @@ public class FragCastTransferLearner {
         String modelDir = FragCastProcess.resolveModelDir();
         FragCastWeights accepted = before;
         for (String task : FragCastWeights.TASKS) {
+            String name = modelName(task);
             File saveOnnx = new File(dir, "FragCast-" + task.toUpperCase() + ".finetuned.onnx");
             String startFrom = startingWeights(task, before, modelDir, fast);
             if (sameFile(startFrom, saveOnnx)) {
                 //FragCast writes the export as a patched copy of the model it started from, so a run
                 //pointed at its own output would overwrite the user's weights with an unvalidated
                 //model - and the path would be unchanged, so nothing downstream could tell
-                printError("Skipping the FragCast " + task + " model: it would be fine-tuned from " +
+                printWarn("Skipped the " + name + " model: it would be fine-tuned from " +
                         startFrom + " and written back over it. Point the fine-tune somewhere else " +
                         "with --output-dir, or unset the parameter naming that model.");
                 continue;
             }
             FragCastFineTuneJob job = FragCastFineTuneJob.forTask(task, trainLibrary,
                     startFrom, saveOnnx);
+            printInfo("Fine-tuning the FragCast " + name + " model");
             FragCastFineTuneOutcome outcome;
             try {
                 outcome = trainer.fineTune(job);
             } catch (Exception e) {
                 stopIfTheCmdOptsMayBeTheCause(task, "it failed (" + e + ")");
-                printError("  fine-tuning the FragCast " + task + " model failed (" + e +
-                        "); this run has no fine-tuned " + task + " model to predict with");
+                printWarn("Fine-tuning the FragCast " + name + " model failed (" + e + ")");
                 continue;
             }
             if (outcome.noTrainingData()) {
-                //the library holds nothing this model can learn from - no ion mobility in it,
-                //most often. Not a failure: there is simply no fine-tuned model to be had.
-                printInfo("  skipped: the library carries nothing the " + task +
-                        " model can be trained on");
+                //fewer than 2 precursors this model can learn from - none at all when the library
+                //has no ion mobility, most often. Not a failure: there is simply no fine-tuned model
+                //to be had, and FragCast has already said why.
+                printInfo("Skipped the " + name + " model: fewer than 2 precursors in the library have "
+                        + measurement(task) + " FragCast can train on");
                 continue;
             }
             stopIfFragCastRefusedTheCustomMods(task, outcome);
-            printInfo("  " + outcome.summary());
             String reason = outcome.unusableReason();
             if (reason != null) {
                 stopIfTheCmdOptsMayBeTheCause(task, "it wrote no usable model: " + reason);
                 //not a verdict on the fine-tune: there is no weights file to point the next
                 //prediction pass at, so this run has nothing new to predict this property with
-                printInfo("  no usable fine-tuned " + task + " model was written: " + reason);
+                printWarn("No usable fine-tuned " + name + " model was written: " + reason);
                 continue;
             }
             accepted = accepted.withTask(task, saveOnnx.getAbsolutePath());
         }
         return accepted;
+    }
+
+    /** A task's model as FragCast's own log names it: RT, IM or Spec. */
+    private static String modelName(String task) {
+        switch (task) {
+            case "rt":
+                return "RT";
+            case "im":
+                return "IM";
+            default:
+                return "Spec";
+        }
+    }
+
+    /** What a task's model learns from, as the skip line names it. */
+    private static String measurement(String task) {
+        switch (task) {
+            case "rt":
+                return "a retention time";
+            case "im":
+                return "an ion mobility";
+            default:
+                return "a spectrum";
+        }
     }
 
     /**
@@ -244,14 +268,14 @@ public class FragCastTransferLearner {
     }
 
     /**
-     * Gather the accepted models into one zip beside them, and say where it is.
+     * Gather the accepted models into one zip beside them.
      *
      * <p>What this buys is that a fine-tune produces one thing rather than three. What a user
      * copies to another machine, or hands to the MSBooster panel in FragPipe, is one file - and the
      * loose ONNX files that went into it are removed once it exists ({@link #deleteLooseModels}).
      *
-     * <p>Failing to write it is reported and not raised: the loose models are still on disk, and the
-     * caller names those instead.
+     * <p>Failing to write it is reported and not raised: the loose models are still on disk, in
+     * {@code dir}, and the warning names it.
      *
      * @return the bundle, or {@code null} if there was nothing to bundle or it could not be written
      */
@@ -259,8 +283,8 @@ public class FragCastTransferLearner {
         try {
             return FragCastModelBundle.write(accepted, new File(dir, basename + ".zip"));
         } catch (IOException e) {
-            printError("Could not write the FragCast model bundle (" + e.getMessage() +
-                    "); the fine-tuned models are still there individually");
+            printWarn("Could not write the FragCast model bundle (" + e.getMessage() +
+                    "); the fine-tuned models are still in " + dir.getPath());
             return null;
         }
     }
@@ -269,32 +293,23 @@ public class FragCastTransferLearner {
      * Remove the loose ONNX files a fine-tune wrote, now that a bundle holds them.
      *
      * <p>Only ever called once a bundle has actually been written. Without one the loose files are
-     * the only copy of what the fine-tune produced, so the caller names those instead.
+     * the only copy of what the fine-tune produced, so they are kept.
      *
      * <p>Only files this run produced are removed. A task that was skipped still names whatever it
      * started from - the shipped pretrained weights, or a model the user pointed a parameter at -
      * and those are not this run's to delete, which is what comparing against {@code before} decides.
-     *
-     * @return how many were removed
      */
-    public static int deleteLooseModels(FragCastWeights accepted, FragCastWeights before) {
-        int removed = 0;
+    public static void deleteLooseModels(FragCastWeights accepted, FragCastWeights before) {
         for (String task : FragCastWeights.TASKS) {
             String path = accepted.forTask(task);
             if (path.isEmpty() || path.equals(before.forTask(task))) {
                 continue;
             }
             File file = new File(path);
-            if (!file.isFile()) {
-                continue;
-            }
-            if (file.delete()) {
-                removed++;
-            } else {
-                printError("Could not remove " + file.getPath() + "; it is a copy of what the " +
+            if (file.isFile() && !file.delete()) {
+                printWarn("Could not remove " + file.getPath() + "; it is a copy of what the " +
                         "bundle already holds, and can be deleted by hand");
             }
         }
-        return removed;
     }
 }

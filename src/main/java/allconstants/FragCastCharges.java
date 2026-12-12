@@ -16,7 +16,7 @@ package allconstants;
 
 import java.util.concurrent.atomic.AtomicInteger;
 
-import static utils.Print.printInfo;
+import static utils.Print.printWarn;
 
 /**
  * Which precursor charges FragCast can be asked to predict.
@@ -88,7 +88,7 @@ public final class FragCastCharges {
     public static void reportSkipped(String unit) {
         int skipped = unrepresentableCount();
         if (skipped > 0 && reported.compareAndSet(0, 1)) {
-            printInfo(skipped + " " + unit + " carry a precursor charge outside " + LOWEST + "-" + HIGHEST +
+            printWarn(skipped + " " + unit + " carry a precursor charge outside " + LOWEST + "-" + HIGHEST +
                     ", which FragCast's models cannot represent; they are left unpredicted");
         }
     }

@@ -21,7 +21,6 @@ import mainsteps.PeptideObj;
 import mainsteps.PercolatorFormatter;
 import readers.datareaders.MzmlReader;
 import readers.datareaders.PinReader;
-import utils.ProgressReporter;
 
 import java.io.File;
 import java.io.IOException;
@@ -31,7 +30,7 @@ import java.util.TreeSet;
 
 import static allconstants.Constants.camelToUnderscore;
 import static allconstants.FragmentIonConstants.fragmentGroups;
-import static utils.Print.printInfo;
+import static utils.Print.printError;
 
 public class PinWriter {
     String newOutfile;
@@ -86,9 +85,7 @@ public class PinWriter {
     public void write() throws IOException {
         try {
             PeptideObj pepObj = null;
-            ProgressReporter pr = new ProgressReporter(pin.getLength());
             while (pin.next(true)) {
-                pr.progress();
                 String pep = pin.getPep().getBaseCharge();
                 pepObj = mzml.getScanNumObject(pin.getScanNum()).getPeptideObject(pep);
 
@@ -511,8 +508,10 @@ public class PinWriter {
             pin.close();
             writer.close();
         } catch (com.univocity.parsers.common.TextWritingException e) {
-            e.printStackTrace();
-            printInfo("Try increasing the parameter numPinColumns if you have many protein columns!");
+            //the message holds the whole row, so only its first line goes into the one error line
+            printError("Could not write " + new File(newOutfile).getName() + " ("
+                    + String.valueOf(e.getMessage()).split("\\R", 2)[0]
+                    + "). If the pin has many protein columns, try increasing the parameter numPinColumns");
             System.exit(1);
         } catch (Exception e) {
             e.printStackTrace();

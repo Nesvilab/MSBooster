@@ -39,7 +39,6 @@ import umich.ms.fileio.exceptions.FileParsingException;
 import umich.ms.fileio.filetypes.mzml.MZMLFile;
 import umontreal.ssj.probdist.EmpiricalDist;
 import utils.Multithreader;
-import utils.ProgressReporter;
 import utils.StatMethods;
 
 import java.io.BufferedWriter;
@@ -59,6 +58,7 @@ import static allconstants.Constants.minLinearRegressionSize;
 import static allconstants.Constants.minLoessRegressionSize;
 import static allconstants.FragmentIonConstants.allowedFragmentationTypes;
 import static utils.Print.printInfo;
+import static utils.Print.printWarn;
 import static utils.StatMethods.*;
 
 public class MzmlReader {
@@ -111,7 +111,6 @@ public class MzmlReader {
 
     public MzmlReader(MgfFileReader mgf) throws FileParsingException, ExecutionException, InterruptedException { //uncalibrated mgf from MSFragger .d search
         pathStr = mgf.filenames.get(0);
-        printInfo("Processing " + pathStr);
 
         scanNumberObjects.putAll(mgf.scanNumberObjects);
         mgf.clear();
@@ -191,9 +190,7 @@ public class MzmlReader {
 
     public void createScanNumObjects(ExecutorService executorService)
             throws FileParsingException, ExecutionException, InterruptedException {
-        printInfo("Processing " + pathStr);
         scans.loadData(LCMSDataSubset.MS2_WITH_SPECTRA);
-        ProgressReporter pr = new ProgressReporter(scans.getMapNum2scan().size());
         Multithreader mt = new Multithreader(scans.getMapNum2scan().size(), Constants.numThreads);
         futureList.clear();
 
@@ -210,8 +207,6 @@ public class MzmlReader {
                             throw new RuntimeException(e);
                         }
                     }
-
-                    pr.progress();
                 }
             }));
         }
@@ -269,8 +264,8 @@ public class MzmlReader {
                                     NceConstants.mzmlNCEs.put(
                                             fragmentationType.toString().toUpperCase(), fragmentationInfo.substring(i));
                                 } else {
-                                    printInfo(fragmentationType.toString().toUpperCase() + " is not an allowed fragmentation type. Setting to default.");
-                                    printInfo("Allowed fragmentation types are: " + allowedFragmentationTypes);
+                                    printInfo(fragmentationType.toString().toUpperCase() + " is not an allowed fragmentation type "
+                                            + "(allowed: " + allowedFragmentationTypes + "). Using HCD at NCE " + NceConstants.NCE);
                                     NceConstants.mzmlNCEs.put("HCD", String.valueOf(NceConstants.NCE));
                                 }
                                 break;
@@ -280,23 +275,24 @@ public class MzmlReader {
                         }
                     }
                 } else {
-                    printInfo("mzml file does not contain filter string. Setting to default.");
+                    printInfo("No fragmentation type in the filter string of " + new File(pathStr).getName()
+                            + ". Using HCD at NCE " + NceConstants.NCE);
                     NceConstants.mzmlNCEs.put("HCD", String.valueOf(NceConstants.NCE));
                 }
             } catch (NullPointerException e) { //like in DIA-Umpire, there is no filter string
-                printInfo("mzml file does not contain filter string. Setting to default.");
+                printInfo("No filter string in " + new File(pathStr).getName() + ". Using HCD at NCE "
+                        + NceConstants.NCE);
                 NceConstants.mzmlNCEs.put("HCD", String.valueOf(NceConstants.NCE));
             }
         } else {
             if (allowedFragmentationTypes.contains(Constants.FragmentationType.toUpperCase())) {
                 NceConstants.mzmlNCEs.put(Constants.FragmentationType.toUpperCase(), String.valueOf(NceConstants.NCE));
             } else {
-                printInfo(Constants.FragmentationType.toUpperCase() + " is not an allowed fragmentation type. Setting to default.");
-                printInfo("Allowed fragmentation types are: " + allowedFragmentationTypes);
+                printInfo(Constants.FragmentationType.toUpperCase() + " is not an allowed fragmentation type "
+                        + "(allowed: " + allowedFragmentationTypes + "). Using HCD at NCE " + NceConstants.NCE);
                 NceConstants.mzmlNCEs.put("HCD", String.valueOf(NceConstants.NCE));
             }
         }
-        printInfo("NCE and fragmentation type detected: " + NceConstants.mzmlNCEs);
         Constants.FragmentationType = NceConstants.mzmlNCEs.keySet().iterator().next();
 
         if (!Constants.FragmentationType.equals("HCD") && !Constants.FragmentationType.equals("CID")) {
@@ -330,12 +326,11 @@ public class MzmlReader {
         private final int labelIdx;
         private final int eScoreIdx;
         private final boolean calcEvalue;
-        private final ProgressReporter pr;
         private final Map<String, IsfAnnotation> isfAnnotations;
         private final IsfRtOverride isfOverride;
         public setScanNumPepObj(String scanNum, PredictionEntryHashMap allPreds,
                                 int specIdx, int pepIdx, int rankIdx, int labelIdx, int eScoreIdx, boolean calcEvalue,
-                                ProgressReporter pr, Map<String, IsfAnnotation> isfAnnotations, IsfRtOverride isfOverride) {
+                                Map<String, IsfAnnotation> isfAnnotations, IsfRtOverride isfOverride) {
             this.scanNum = Integer.parseInt(scanNum);
             this.allPreds = allPreds;
             this.specIdx = specIdx;
@@ -344,7 +339,6 @@ public class MzmlReader {
             this.labelIdx = labelIdx;
             this.eScoreIdx = eScoreIdx;
             this.calcEvalue = calcEvalue;
-            this.pr = pr;
             this.isfAnnotations = isfAnnotations;
             this.isfOverride = isfOverride;
         }
@@ -376,7 +370,6 @@ public class MzmlReader {
                 } catch (Exception e) {
                     throw new RuntimeException(e);
                 }
-                pr.progress();
             }
         }
     }
@@ -390,14 +383,12 @@ public class MzmlReader {
         IsfRtOverride isfOverride = new IsfRtOverride();
         allPreds.preprocessPredictedSpectra(executorService,
                 FragmentIonConstants.primaryFragmentIonTypes, FragmentIonConstants.auxFragmentIonTypes);
-        ProgressReporter pr = new ProgressReporter(pin.getLength());
         futureList.clear();
         createScanNumObjects(executorService);
 
         String currentScanNum = "-1";
         setScanNumPepObj task = null;
         int limit = pin.scanNumIdx + 2;
-        printInfo("Matching pin PSMs to scans");
         while (pin.next(false)) {
             try {
                 //get scanNum as string
@@ -411,7 +402,7 @@ public class MzmlReader {
                     //make new setScanNumPepObj
                     currentScanNum = scanNum;
                     task = new setScanNumPepObj(currentScanNum, allPreds,
-                            pin.specIdx, pin.pepIdx, pin.rankIdx, pin.labelIdx, pin.eScoreIdx, pin.calcEvalue, pr,
+                            pin.specIdx, pin.pepIdx, pin.rankIdx, pin.labelIdx, pin.eScoreIdx, pin.calcEvalue,
                             isfAnnotations, isfOverride);
                 }
                 //add to it
@@ -437,9 +428,9 @@ public class MzmlReader {
             skipped += msn.skippedPSMs.get();
         }
         if (skipped != 0) {
-            printInfo(pin.name + " had " + skipped + " PSMs whose precursors are not in the predictions");
+            printWarn(new File(pin.name).getName() + ": " + skipped
+                    + (skipped == 1 ? " PSM has no prediction" : " PSMs have no prediction"));
         }
-        isfOverride.log(pin.name, isfAnnotations.size());
 
         //set RT filter
         float maxRT = pin.getRT();
@@ -468,9 +459,6 @@ public class MzmlReader {
 
     //get normalized RTs for regression
     public void normalizeRTs(ExecutorService executorService) throws ExecutionException, InterruptedException {
-        if (betas == null) {
-            printInfo("why are betas null?");
-        }
         futureList.clear();
 
         //iterate over this list of scan numbers
@@ -520,9 +508,6 @@ public class MzmlReader {
 
     public void calculateBinStats(String mode) {
         if (mode.equals("RT")) {
-            if (RTbins == null) {
-                printInfo("why are RTbins null?");
-            }
             RTbinStats = characterizebins(RTbins, Constants.RTIQR);
 
             //smoothing with window of 1
@@ -536,9 +521,6 @@ public class MzmlReader {
                 RTbinStats[window] = movingAverage(b, 1);
             }
         } else if (mode.equals("IM")) {
-            if (IMbins == null) {
-                printInfo("why are IMbins null?");
-            }
             for (int charge = 0; charge < IMbins.length; charge ++) {
                 IMbinStats[charge] = characterizebins(IMbins[charge], Constants.IMIQR);
 
@@ -886,7 +868,8 @@ public class MzmlReader {
 
                 HermiteSpline spline = FragAlignRegression.fit(rts[1], rts[0], null);
                 if (spline == null) {
-                    printInfo("RT regression failed for mass " + mass + ". Setting RT score to 0");
+                    printWarn("RT regression failed" + (mass.isEmpty() ? "" : " for mass " + mass)
+                            + ". Setting RT score to 0");
                     RTLOESS.put(mass, null);
                 } else {
                     RTLOESS.put(mass, spline::invert);
@@ -936,7 +919,8 @@ public class MzmlReader {
 
                     HermiteSpline spline = FragAlignRegression.fit(ims[0], ims[1], null);
                     if (spline == null) {
-                        printInfo("IM regression failed for mass " + mass + ". Setting IM score to 0");
+                        printWarn("IM regression failed" + (mass.isEmpty() ? "" : " for mass " + mass)
+                                + " for charge " + charge + ". Setting IM score to 0");
                     } else {
                         expAndPredIMsHashMap.put(charge, expAndPredIMs);
                     }

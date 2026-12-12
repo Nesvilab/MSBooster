@@ -71,23 +71,22 @@ public class PercolatorFormatter {
         //check that all needed files are here
         if (Constants.useSpectra && Constants.spectraPredFile == null) {
             printError("Spectral prediction file is missing. " +
-                    "Please specify its path with the --spectraPredFile parameter. Exiting");
+                    "Please specify its path with the --spectraPredFile parameter");
             System.exit(1);
         }
         if (Constants.useRT && Constants.RTPredFile == null) {
             printError("RT prediction file is missing. " +
-                    "Please specify its path with the --RTPredFile parameter. Exiting");
+                    "Please specify its path with the --RTPredFile parameter");
             System.exit(1);
         }
         if (Constants.useIM && Constants.IMPredFile == null) {
             printError("IM prediction file is missing. " +
-                    "Please specify its path with the --IMPredFile parameter. Exiting");
+                    "Please specify its path with the --IMPredFile parameter");
             System.exit(1);
         }
 
         //could use aux spectra if primary spectra missing
         if (Constants.spectraPredFile != null) {
-            printInfo("Loading predicted spectra: " + Constants.spectraPredFile);
             predictedSpectra = LibraryPredictionMapper.createLibraryPredictionMapper(
                     Constants.spectraPredFile, Constants.spectraModel, executorService, pinFiles);
             libraryFilePaths.add(Constants.spectraPredFile);
@@ -107,7 +106,6 @@ public class PercolatorFormatter {
         }
 
         if (Constants.RTPredFile != null) {
-            printInfo("Loading predicted retention times: " + Constants.RTPredFile);
             if (! libraryFilePaths.contains(Constants.RTPredFile)) {
                 predictedRT = LibraryPredictionMapper.createLibraryPredictionMapper(
                         Constants.RTPredFile, Constants.rtModel, executorService, pinFiles);
@@ -118,7 +116,6 @@ public class PercolatorFormatter {
         }
 
         if (Constants.IMPredFile != null) {
-            printInfo("Loading predicted ion mobilities: " + Constants.IMPredFile);
             if (! libraryFilePaths.contains(Constants.IMPredFile)) {
                 predictedIM = LibraryPredictionMapper.createLibraryPredictionMapper(
                         Constants.IMPredFile, Constants.imModel, executorService, pinFiles);
@@ -129,7 +126,6 @@ public class PercolatorFormatter {
         }
 
         if (Constants.auxSpectraPredFile != null) {
-            printInfo("Loading predicted auxiliary spectra: " + Constants.auxSpectraPredFile);
             if (! libraryFilePaths.contains(Constants.auxSpectraPredFile)) {
                 predictedAuxSpectra = LibraryPredictionMapper.createLibraryPredictionMapper(
                         Constants.auxSpectraPredFile, Constants.auxSpectraModel, executorService, pinFiles);
@@ -144,7 +140,6 @@ public class PercolatorFormatter {
 
         //merging libraries
         if (libraries.size() > 1) {
-            printInfo("Merging libraries");
             for (int i = 0; i < libraries.size(); i++) {
                 String libraryPath = libraryFilePaths.get(i);
                 LibraryPredictionMapper library = libraries.get(i);
@@ -181,15 +176,14 @@ public class PercolatorFormatter {
                 //load pin file, which already includes all ranks
                 PinReader pin = new PinReader(pinFiles[i].getCanonicalPath());
 
-                //handling for empty pin files
+                //handling for empty pin files: an empty edited file is still written
                 if (pin.getLength() < 1) {
-                    printInfo(pinFiles[i].getCanonicalPath() + " is empty. Writing empty edited file");
                     PinWriter pw = new PinWriter(newOutfile, pin, featuresList, mzml);
                     pw.write();
+                    printInfo(rescoredLine(pinFiles[i].getName(), i + 1, pinFiles.length, pin.getLength()));
                     continue;
                 }
 
-                printInfo("Processing pin " + pin.name);
                 if (Constants.removeWashGradient) {
                     if (Constants.rtCutoff.isNaN()) {
                         pin.attachMzml(mzml);
@@ -438,7 +432,6 @@ public class PercolatorFormatter {
                     }
                 }
 
-                printInfo("Calculating features");
                 FeatureCalculator fc = new FeatureCalculator(pin, featuresList, mzml);
                 fc.calculate(executorService);
                 if (!fc.ms2Scores.isEmpty()) {
@@ -450,12 +443,10 @@ public class PercolatorFormatter {
                     deltaRTScoreDescriptors.put(name.substring(0, name.length() - 5), fc.rtScores);
                 }
 
-                printInfo("Writing features");
                 PinWriter pw = new PinWriter(newOutfile, pin, featuresList, mzml);
                 pw.write();
                 String histFile;
                 if (Constants.renamePin == 1) {
-                    printInfo("Edited pin file at " + newOutfile);
                     histFile = newOutfile;
                 } else { //really should be 0
                     //move file at newOutfile to pinFiles[i] canonical name
@@ -470,6 +461,9 @@ public class PercolatorFormatter {
 
                 mzml.clear();
                 mzmlReaders[i] = null;
+
+                //last, so that every warning about this pin comes before it
+                printInfo(rescoredLine(pinFiles[i].getName(), i + 1, pinFiles.length, pin.getLength()));
             }
             allPreds = null;
         } catch (Exception e) {
@@ -519,5 +513,16 @@ public class PercolatorFormatter {
                 e.printStackTrace();
             }
         }
+    }
+
+    /**
+     * The one line a pin gets once its edited file is written, which also serves as the run's progress.
+     *
+     * @param k    the pin's place among the run's pins, counted from 1
+     * @param n    the number of pins in the run
+     * @param psms the PSMs of the pin, as {@link PinReader#getLength} counts them
+     */
+    static String rescoredLine(String pinName, int k, int n, int psms) {
+        return "Rescored " + pinName + " (" + k + " of " + n + "): " + psms + (psms == 1 ? " PSM" : " PSMs");
     }
 }

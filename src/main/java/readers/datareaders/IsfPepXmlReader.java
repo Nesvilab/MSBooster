@@ -32,8 +32,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
-import static utils.Print.printError;
-import static utils.Print.printInfo;
+import static utils.Print.printWarn;
 
 /**
  * Reads MSFragger's in-source fragment (ISF) annotations for a pin from the pepXML files MSFragger
@@ -64,23 +63,16 @@ public final class IsfPepXmlReader {
         try {
             sources = locate(pin);
         } catch (IOException e) {
-            printError("Could not list pepXML files next to " + pin + " (" + e.getMessage()
+            printWarn("Could not list pepXML files next to " + pin + " (" + e.getMessage()
                     + "). Skipping in-source fragment annotations.");
             return Collections.emptyMap();
         }
         if (sources.isEmpty()) {
-            printInfo("No pepXML next to " + pin.getName() + ", so no in-source fragment annotations");
             return Collections.emptyMap();
         }
 
         Map<String, IsfAnnotation> merged = new HashMap<>();
         sources.forEach((path, fixedRank) -> parse(path, fixedRank).forEach(merged::putIfAbsent));
-        if (merged.isEmpty()) {
-            printInfo("No in-source fragment annotations in the pepXML of " + pin.getName());
-        } else {
-            printInfo("Read " + merged.size() + " in-source fragment annotations for " + pin.getName()
-                    + " from " + sources.size() + " pepXML file(s)");
-        }
         return Collections.unmodifiableMap(merged);
     }
 
@@ -128,7 +120,7 @@ public final class IsfPepXmlReader {
                     }
                 }
                 if (collector.invalidHits > 0) {
-                    printInfo("Skipped " + collector.invalidHits + " hits with incomplete in-source fragment "
+                    printWarn("Skipped " + collector.invalidHits + " hits with incomplete in-source fragment "
                             + "annotations in " + pepXml.getFileName());
                 }
                 return collector.annotations;
@@ -136,7 +128,7 @@ public final class IsfPepXmlReader {
                 reader.close();
             }
         } catch (IOException | XMLStreamException | RuntimeException e) {
-            printError("Could not read in-source fragment annotations from " + pepXml + " ("
+            printWarn("Could not read in-source fragment annotations from " + pepXml + " ("
                     + e.getMessage() + "). Ignoring this file.");
             return Collections.emptyMap();
         }

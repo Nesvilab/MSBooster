@@ -21,16 +21,14 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
-import static utils.Print.printInfo;
-
 /**
  * Runs FragCast's fine-tuning tasks - the local, CPU-only counterpart to the server-based transfer
  * learning in {@code transferlearn}.
  *
  * <p>The same executable that predicts a spectral library also trains on one: {@code --task rt},
  * {@code --task im} and {@code --task spec} each read one training library, hold out a slice of it
- * to select the best epoch against, report the model's accuracy before and after, and write the
- * fine-tuned weights to {@code --save-onnx} as a patched copy of the model they started from. Nothing leaves the machine, and the result drops
+ * to select the best epoch against, and write the fine-tuned weights to {@code --save-onnx} as a
+ * patched copy of the model they started from. Nothing leaves the machine, and the result drops
  * straight back into {@code --task build-library} through {@code --rt-onnx}, {@code --im-onnx} or
  * {@code --spec-onnx}.
  *
@@ -53,10 +51,10 @@ import static utils.Print.printInfo;
  * fine-tune is chosen by naming the fast weights, and it exports too); {@code --grid} runs an rt
  * sweep that never exports; {@code --extra-blocks} appends layers that have no representation in the
  * ONNX file and skips the export; and {@code --ce} is a no-op in the production MS2 model.
- * {@code --lora} exports, but logs its final cosine under a name {@link FragCastFineTuneOutcome}
- * does not read. Nothing filters the user's options, so any of them can still arrive through
- * {@link Constants#FragCastFineTuneCmdOpts}; a task that then writes no weights stops the run (see
- * {@link mainsteps.FragCastTransferLearner#fineTuneAll}).
+ * {@code --lora} exports too, but trains low-rank adapters rather than the layers FragCast
+ * fine-tunes by default, which is the user's choice to make. Nothing filters the user's options,
+ * so any of them can still arrive through {@link Constants#FragCastFineTuneCmdOpts}; a task that
+ * then writes no weights stops the run (see {@link mainsteps.FragCastTransferLearner#fineTuneAll}).
  */
 public class FragCastFineTuneCaller {
     /** The parameter {@link #cmdOpts} reads, as an error names it. */
@@ -166,12 +164,8 @@ public class FragCastFineTuneCaller {
     public static FragCastFineTuneOutcome fineTune(FragCastFineTuneJob job, boolean verbose)
             throws IOException, InterruptedException {
         List<String> command = buildCommand(job);
-        printInfo("Fine-tuning the FragCast " + job.task + " model on " + job.train.getName() +
-                ", with FragCast's own hyperparameters for the task" +
-                (hasCmdOpts() ? " except where " + CMD_OPTS_PARAM + " sets them" : "") +
-                ". FragCast reports how many of its precursors it could train on.");
         FragCastProcess.Result result = FragCastProcess.run(command, verbose);
-        return FragCastFineTuneOutcome.parse(job.task, result.exitCode, job.saveOnnx, result.output);
+        return FragCastFineTuneOutcome.parse(result.exitCode, job.saveOnnx, result.output);
     }
 
 }

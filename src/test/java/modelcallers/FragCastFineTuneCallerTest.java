@@ -27,6 +27,7 @@ import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -41,9 +42,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 // Two contracts, neither of which starts a process: the command line FragCast is handed for a
-// fine-tune, and the reading of what it prints back. The log fixtures below are verbatim output
-// from a real FragCast run, so a change to its message format fails here rather than in the field,
-// where an unparsed export line would silently mean "this run produced nothing to predict with".
+// fine-tune, and the reading of what it prints back. The log fixtures below are FragCast's lines in
+// the form a fine-tune prints them, so a change to the wording of its export line fails here rather
+// than in the field, where an unparsed export line would silently mean "this run produced nothing
+// to predict with".
 public class FragCastFineTuneCallerTest {
     private static final File TRAIN = new File("train.tsv");
     private static final File SAVE = new File("out.onnx");
@@ -497,208 +499,127 @@ public class FragCastFineTuneCallerTest {
         }
     }
 
+    // What a fine-tune prints now: the version, the weights it started from, any skip lines and
+    // warnings, the export line and the line naming the file it wrote. No training or holdout sizes,
+    // metrics or epochs.
     private static final List<String> RT_LOG = Arrays.asList(
-            "[2026-08-18 14:39:49 INFO] Fine-tune: task=rt params=334337 base=FragCast-RT.onnx",
-            "[2026-08-18 14:39:49 INFO] No --eval given: holding out 10% of --train (303 precursors) for model selection",
-            "[2026-08-18 14:39:49 INFO] Loaded train n=2697 (0.16s), eval n=303",
-            "[2026-08-18 14:39:49 INFO] Baseline: Pearson=0.7800 MAE=34.688s",
-            "[2026-08-18 14:39:58 INFO] Fine-tuned: Pearson=0.9200 Spearman=0.9100 MAE=12.400s RMSE=18.100s",
-            "[2026-08-18 14:39:58 INFO] Wrote fine-tuned model (de-normalized to physical units, "
-                    + "mu=49.4343 sd=40.0534) -> out.onnx");
+            "[2026-12-12 15:34:44 INFO] FragCast v0.10.0",
+            "[2026-12-12 15:34:44 INFO] RT model: C:\\fragcast\\pretrained_models\\FragCast-RT.onnx "
+                    + "(1354568 bytes, SHA-256 b00b0d0803cd)",
+            "[2026-12-12 15:34:44 WARN] RT TL: finetune_library.tsv is not Parquet, so it has no "
+                    + "Localization column (FragSpecLib 0.6.0 or newer writes it to library.parquet); "
+                    + "--min-site-prob skips nothing in it",
+            "[2026-12-12 15:34:51 INFO] Wrote fine-tuned model -> C:\\work\\FragCast-RT.finetuned.onnx",
+            "[2026-12-12 15:34:51 INFO] Fine-tuned RT model: C:\\work\\FragCast-RT.finetuned.onnx "
+                    + "(1354407 bytes, SHA-256 3b9cd8650baf)");
 
     private static final List<String> SPEC_LOG = Arrays.asList(
-            "[2026-08-18 14:40:26 INFO] Spec: train precursors=2684 eval precursors=302 (read 0.3s)",
-            "[2026-08-18 14:40:26 INFO] Spec baseline: cosine=0.3381 spectral_angle=0.2235 (eval 0.7s, 451 prec/s)",
-            "[2026-08-18 14:41:14 INFO] Spec fine-tuned: cosine=0.4083 spectral_angle=0.2724",
-            "[2026-08-18 14:41:14 INFO] Wrote fine-tuned model -> out.onnx");
+            "[2026-12-12 15:34:52 INFO] FragCast v0.10.0",
+            "[2026-12-12 15:34:52 INFO] Spec model: C:\\fragcast\\pretrained_models\\FragCast-Spec.onnx "
+                    + "(2932420 bytes, SHA-256 912011c510f9)",
+            "[2026-12-12 15:35:18 INFO] Wrote fine-tuned model -> C:\\work\\FragCast-SPEC.finetuned.onnx",
+            "[2026-12-12 15:35:18 INFO] Fine-tuned Spec model: C:\\work\\FragCast-SPEC.finetuned.onnx "
+                    + "(2932432 bytes, SHA-256 443ff831f401)");
 
     @Test
-    public void aRegressionRunIsReadOutOfItsLog() {
-        FragCastFineTuneOutcome outcome = FragCastFineTuneOutcome.parse("rt", 0, TRAIN, RT_LOG);
-        assertEquals(2697, outcome.trainCount);
-        assertEquals(303, outcome.evalCount);
-        assertEquals(0.78, outcome.baselineMetric, 1e-9);
-        assertEquals(0.92, outcome.finalMetric, 1e-9);
-        assertEquals(34.688, outcome.baselineMae, 1e-9);
-        assertEquals(12.4, outcome.finalMae, 1e-9);
-        assertEquals("s", outcome.maeUnit);
-        assertEquals(49.4343, outcome.labelMean, 1e-9);
-        assertEquals(40.0534, outcome.labelSd, 1e-9);
+    public void aRetentionTimeRunsExportIsReadOutOfItsLog() {
+        FragCastFineTuneOutcome outcome = FragCastFineTuneOutcome.parse(0, TRAIN, RT_LOG);
         assertTrue(outcome.exported);
-        assertEquals("Pearson", outcome.metricName());
+        assertNull(outcome.customModsRefusal);
+        assertFalse(outcome.noTrainingData());
     }
 
-    // The ion-mobility unit is appended to the error with no separator ("MAE=0.1491/K0"), which a
-    // less careful pattern reads as 0.14910.
     @Test
-    public void theIonMobilityUnitDoesNotBleedIntoTheError() {
-        FragCastFineTuneOutcome outcome = FragCastFineTuneOutcome.parse("im", 0, TRAIN, Arrays.asList(
-                "[2026-08-18 14:40:04 INFO] Loaded train n=2697 (0.19s), eval n=303",
-                "[2026-08-18 14:40:04 INFO] Baseline: Pearson=0.8272 MAE=0.1491/K0",
-                "[2026-08-18 14:40:13 INFO] Fine-tuned: Pearson=0.8694 Spearman=0.8600 "
-                        + "MAE=0.1201/K0 RMSE=0.1731/K0"));
-        assertEquals(0.8272, outcome.baselineMetric, 1e-9);
-        assertEquals(0.8694, outcome.finalMetric, 1e-9);
-        //FragCast prints the error to three decimals and then appends "1/K0" with no separator,
-        //so the true values are 0.149 and 0.120 - reading 0.1491 would be reading the unit
-        assertEquals(0.149, outcome.baselineMae, 1e-9);
-        assertEquals(0.120, outcome.finalMae, 1e-9);
-        assertEquals("1/K0", outcome.maeUnit, "the unit was read as part of the number");
-        assertEquals("im: train=2697 eval=303 Pearson 0.8272 -> 0.8694 MAE 0.149 -> 0.120 1/K0",
-                outcome.summary());
+    public void anMs2RunsExportIsReadOutOfItsLog() {
+        assertTrue(FragCastFineTuneOutcome.parse(0, TRAIN, SPEC_LOG).exported);
     }
 
-    // The MS2 task labels its lines differently and reports cosine rather than correlation.
+    // The fast MS2 model calls its export a "FAST model". Reading that export as none dropped every
+    // fast fine-tune, and with FragCastFineTuneCmdOpts set it would stop the run over a model that
+    // was written.
     @Test
-    public void anMs2RunIsReadOutOfItsDifferentlyLabelledLog() {
-        FragCastFineTuneOutcome outcome = FragCastFineTuneOutcome.parse("spec", 0, TRAIN, SPEC_LOG);
-        assertEquals(2684, outcome.trainCount);
-        assertEquals(302, outcome.evalCount);
-        assertEquals(0.3381, outcome.baselineMetric, 1e-9);
-        assertEquals(0.4083, outcome.finalMetric, 1e-9);
-        assertTrue(outcome.exported);
-        assertEquals("cosine", outcome.metricName());
-        assertEquals("spec: train=2684 eval=302 cosine 0.3381 -> 0.4083", outcome.summary(),
-                "MS2 reports no error, so the summary must not claim one");
-    }
-
-    // The fast MS2 model labels its lines "Spec[FAST]" and calls its export a "FAST model". Reading
-    // that export as none dropped every fast fine-tune, and with FragCastFineTuneCmdOpts set it
-    // would stop the run over a model that was written.
-    @Test
-    public void aFastMs2RunIsReadOutOfItsOwnLog() {
-        FragCastFineTuneOutcome outcome = FragCastFineTuneOutcome.parse("spec", 0, existingFile(),
+    public void aFastMs2RunsExportIsReadOutOfItsOwnLog() {
+        FragCastFineTuneOutcome outcome = FragCastFineTuneOutcome.parse(0, existingFile(),
                 Arrays.asList(
-                        "[2026-11-22 21:21:34 INFO] Spec[FAST cnn_bigru]: base=FragCast-Spec-Fast.onnx d=96 trainable=149574 of 251910 params (BiGRU+prepare+post+head)",
-                        "[2026-11-22 21:21:34 INFO] No --eval given: holding out 10% of --train (1 precursors) for model selection",
-                        "[2026-11-22 21:21:34 INFO] Spec[FAST]: train precursors=11 eval precursors=1",
-                        "[2026-11-22 21:21:34 INFO]   fast-ft epoch  0  lr=3.00e-6  val_cos=0.9514  BEST",
-                        "[2026-11-22 21:21:34 INFO]   fast-ft epoch  1  lr=6.00e-6  val_cos=0.9540  BEST",
-                        "[2026-11-22 21:21:34 INFO] Best validation cosine: 0.9540 at epoch 1",
-                        "[2026-11-22 21:21:34 INFO] Spec[FAST] cosine: 0.9501 -> 0.9540  (0.1s)",
-                        "[2026-11-22 21:21:34 INFO] Wrote fine-tuned FAST model -> out.onnx"));
+                        "[2026-12-12 15:51:02 INFO] FragCast v0.10.0",
+                        "[2026-12-12 15:51:02 INFO] Spec model: C:\\fragcast\\pretrained_models\\"
+                                + "FragCast-Spec-Fast.onnx (1007866 bytes, SHA-256 0c5e17b2d4a8)",
+                        "[2026-12-12 15:51:02 INFO] Wrote fine-tuned FAST model -> out.onnx",
+                        "[2026-12-12 15:51:02 INFO] Fine-tuned Spec model: C:\\work\\out.onnx "
+                                + "(1007866 bytes, SHA-256 91aa3c06e5f2)"));
         assertTrue(outcome.exported, "the fast export line was not read");
         assertNull(outcome.unusableReason(), "a fast fine-tune that wrote its weights was refused");
-        assertEquals("spec: train=11 eval=1 cosine 0.9501 -> 0.9540", outcome.summary());
     }
 
     @Test
-    public void aGenuineImprovementIsUsable() {
-        FragCastFineTuneOutcome rt = FragCastFineTuneOutcome.parse("rt", 0, existingFile(), RT_LOG);
-        assertNull(rt.unusableReason(), "a real improvement was refused");
-        FragCastFineTuneOutcome spec = FragCastFineTuneOutcome.parse("spec", 0, existingFile(), SPEC_LOG);
-        assertNull(spec.unusableReason());
+    public void aRunThatWroteItsModelIsUsable() {
+        assertNull(FragCastFineTuneOutcome.parse(0, existingFile(), RT_LOG).unusableReason(),
+                "a written rt model was refused");
+        assertNull(FragCastFineTuneOutcome.parse(0, existingFile(), SPEC_LOG).unusableReason(),
+                "a written spec model was refused");
     }
 
-    // Correlation is scale-invariant, so it can improve while the predictions drift away from the
-    // measurements. The error is still read and still printed - that is the whole reason to print
-    // it - but a model the user asked for and FragCast wrote is a model MSBooster predicts with;
-    // how good it is, is not MSBooster's call.
+    // An older FragCast also printed what it measured, and put the standardization it folded into
+    // the weights on the export line of a retention time or ion mobility model. Its export is still
+    // read, and nothing else it printed is: a model whose metric fell, trained on a handful of
+    // precursors and scored against an empty holdout, is used like any other. How good it is, is
+    // FragCast's business and the user's, not MSBooster's.
     @Test
-    public void abetterCorrelationWithAworseErrorIsStillUsed() {
-        FragCastFineTuneOutcome outcome = FragCastFineTuneOutcome.parse("rt", 0, existingFile(), Arrays.asList(
-                "[t INFO] Loaded train n=2697 (0.16s), eval n=303",
-                "[t INFO] Baseline: Pearson=-0.1391 MAE=29.450s",
-                "[t INFO] Fine-tuned: Pearson=-0.1008 Spearman=-0.1000 MAE=29.865s RMSE=30.000s",
-                "[t INFO] Wrote fine-tuned model (de-normalized to physical units, mu=1.0 sd=1.0) -> out.onnx"));
-        assertNull(outcome.unusableReason(), "a written model was refused over its error");
-        //the numbers are still parsed and still reported: they are the run log, not a verdict
-        assertEquals(29.450, outcome.baselineMae, 1e-9);
-        assertEquals(29.865, outcome.finalMae, 1e-9);
-        assertTrue(outcome.summary().endsWith("MAE 29.450 -> 29.865 s"),
-                "the worsening error was left out of the summary: " + outcome.summary());
+    public void anOlderFragCastsLogIsReadForItsExportAlone() {
+        List<String> older = Arrays.asList(
+                "[t INFO] No --eval given: holding out 10% of --train (0 precursors) to score the "
+                        + "baseline and fine-tuned models",
+                "[t INFO] Loaded train n=7, eval n=0",
+                "[t INFO] Baseline: Pearson=0.9200 MAE=12.400s",
+                "[t INFO] Best held-out MAE: 0.0357 at epoch 27; fine-tuning took 6.7s",
+                "[t INFO] Fine-tuned: Pearson=0.7800 Spearman=0.7700 MAE=34.688s RMSE=40.100s",
+                "[t INFO] Raw MAE (no line fitted): 27.723 -> 34.688",
+                "[t INFO] Wrote fine-tuned model (de-normalized to physical units, "
+                        + "mu=49.4343 sd=40.0534) -> out.onnx");
+        FragCastFineTuneOutcome outcome = FragCastFineTuneOutcome.parse(0, existingFile(), older);
+        assertTrue(outcome.exported, "an older FragCast's export line was not read");
+        assertNull(outcome.unusableReason(), "a written model was refused over what else it printed");
+
+        List<String> olderSpec = Arrays.asList(
+                "[t INFO] Spec: train precursors=2684 eval precursors=302",
+                "[t INFO] Spec baseline: cosine=0.4083 spectral_angle=0.2724",
+                "[t INFO] Spec fine-tuned: cosine=0.3381 spectral_angle=0.2235",
+                "[t INFO] Wrote fine-tuned model -> out.onnx");
+        assertNull(FragCastFineTuneOutcome.parse(0, existingFile(), olderSpec).unusableReason(),
+                "a model was refused for scoring below its baseline");
     }
 
-    // FragCast selects the best epoch against its own holdout. If what it exports still scores below
-    // the baseline, that is its judgement and the user's to read, not a reason to discard the file.
+    // FragCast refuses a retention time or ion mobility model whose label mean is not finite or whose
+    // deviation is no larger than its floor (no training labels, or all of them the same): folded
+    // into the weights, that scale makes every prediction NaN or one constant. It writes no file and
+    // exits 1, so the task has no model to use, and the refusal is neither a refusal of the custom
+    // mods nor a library with nothing to train on. The line is what FragCast prints for an empty
+    // training set beside an --eval.
     @Test
-    public void amodelWhoseMetricFellIsStillUsed() {
-        FragCastFineTuneOutcome outcome = FragCastFineTuneOutcome.parse("spec", 0, existingFile(),
-                Arrays.asList(
-                        "[t INFO] Spec: train precursors=2684 eval precursors=302 (read 0.3s)",
-                        "[t INFO] Spec baseline: cosine=0.4083 spectral_angle=0.2724 (eval 0.7s, 451 prec/s)",
-                        "[t INFO] Spec fine-tuned: cosine=0.3381 spectral_angle=0.2235",
-                        "[t INFO] Wrote fine-tuned model -> out.onnx"));
-        assertTrue(outcome.finalMetric < outcome.baselineMetric, "the fixture no longer falls");
-        assertNull(outcome.unusableReason(), "a model was refused for scoring below its baseline");
+    public void aModelFragCastRefusedToWriteIsUnusable() {
+        FragCastFineTuneOutcome outcome = FragCastFineTuneOutcome.parse(1, SAVE, Arrays.asList(
+                "[t INFO] FragCast v0.10.0",
+                "error: not writing the fine-tuned RT model: it has no training labels, which would "
+                        + "make every prediction NaN or constant"));
+        assertEquals("FragCast exited with code 1", outcome.unusableReason());
+        assertFalse(outcome.exported);
+        assertNull(outcome.customModsRefusal);
+        assertFalse(outcome.noTrainingData());
     }
 
-    // The test above covers spec, the one task whose export states no scale and so never reaches the
-    // mu/sd check. Retention time and ion mobility do reach it, so they need their own fixture: a
-    // fallen metric alongside a sound standardization must still be used, or the check that survives
-    // to guard the scale quietly becomes the merit gate that was removed.
-    @Test
-    public void anrtModelWhoseMetricFellIsStillUsedWhenItsScaleIsSound() {
-        FragCastFineTuneOutcome outcome = FragCastFineTuneOutcome.parse("rt", 0, existingFile(),
-                Arrays.asList(
-                        "[t INFO] Loaded train n=2697 (0.16s), eval n=303",
-                        "[t INFO] Baseline: Pearson=0.9200 MAE=12.400s",
-                        "[t INFO] Fine-tuned: Pearson=0.7800 Spearman=0.7700 MAE=34.688s RMSE=40.100s",
-                        "[t INFO] Wrote fine-tuned model (de-normalized to physical units, "
-                                + "mu=49.4343 sd=40.0534) -> out.onnx"));
-        assertTrue(outcome.denormalizedExport, "the fixture no longer reaches the mu/sd check");
-        assertTrue(outcome.finalMetric < outcome.baselineMetric, "the fixture no longer falls");
-        assertNull(outcome.unusableReason(), "an rt model was refused for scoring below its baseline");
-    }
-
-    // The metrics were once a gate of their own: a run whose numbers would not parse was refused
-    // outright, which meant any drift in how FragCast labels its metric lines threw away a model it
-    // had genuinely written. Only the export decides now, so unreadable numbers make for a quiet
-    // summary and nothing more.
-    @Test
-    public void aRunWhoseMetricsCouldNotBeReadIsStillUsable() {
-        FragCastFineTuneOutcome outcome = FragCastFineTuneOutcome.parse("rt", 0, existingFile(),
-                Arrays.asList(
-                        "[t INFO] Loaded train n=2697 (0.16s), eval n=303",
-                        "[t INFO] Baseline correlation 0.7800, MAE 34.688s",
-                        "[t INFO] After fine-tuning: correlation 0.9200, MAE 12.400s",
-                        "[t INFO] Wrote fine-tuned model (de-normalized to physical units, "
-                                + "mu=49.4343 sd=40.0534) -> out.onnx"));
-        assertTrue(Double.isNaN(outcome.baselineMetric), "the fixture's metrics still parse");
-        assertTrue(Double.isNaN(outcome.finalMetric), "the fixture's metrics still parse");
-        assertTrue(outcome.exported);
-        assertNull(outcome.unusableReason(), "a written model was refused over an unreadable metric");
-    }
-
-    // Only the de-normalized export line names the standardization, so a run that took the plain
-    // export path reports mu and sd as NaN. That is a quiet log, not a corrupt model: refusing it
-    // would throw away a perfectly good fine-tune over a scale FragCast never stated.
-    @Test
-    public void aplainExportIsUsedEvenThoughItNamesNoScale() {
-        FragCastFineTuneOutcome outcome = FragCastFineTuneOutcome.parse("rt", 0, existingFile(),
-                Arrays.asList(
-                        "[t INFO] Loaded train n=2697 (0.16s), eval n=303",
-                        "[t INFO] Baseline: Pearson=0.7800 MAE=34.688s",
-                        "[t INFO] Fine-tuned: Pearson=0.9200 Spearman=0.9100 MAE=12.400s RMSE=18.100s",
-                        "[t INFO] Wrote fine-tuned model -> out.onnx"));
-        assertTrue(outcome.exported);
-        assertFalse(outcome.denormalizedExport, "a plain export was read as a de-normalized one");
-        assertTrue(Double.isNaN(outcome.labelMean));
-        assertNull(outcome.unusableReason(), "a plain export was refused over a scale it never named");
-    }
-
-    // Standardizing an empty target set gives a NaN mean, which the exporter folds into the weights
-    // and then reports success. Every prediction that file makes is NaN, so there is nothing to use.
-    @Test
-    public void aDegenerateStandardizationIsUnusable() {
-        FragCastFineTuneOutcome outcome = FragCastFineTuneOutcome.parse("rt", 0, existingFile(), Arrays.asList(
-                "[t INFO] Loaded train n=0 (0.01s), eval n=303",
-                "[t INFO] Baseline: Pearson=0.7800 MAE=34.688s",
-                "[t INFO] Fine-tuned: Pearson=0.9900 Spearman=0.9900 MAE=1.000s RMSE=1.000s",
-                "[t INFO] Wrote fine-tuned model (de-normalized to physical units, mu=NaN sd=0.0000) -> out.onnx"));
-        assertNotNull(outcome.unusableReason(), "a NaN-standardized model was used");
-    }
-
+    // The line naming the file comes after the export line, and on its own it is not one: a run whose
+    // export line is missing wrote nothing MSBooster can trust.
     @Test
     public void aRunThatWroteNothingIsUnusable() {
-        List<String> noExport = RT_LOG.subList(0, RT_LOG.size() - 1);
-        FragCastFineTuneOutcome outcome = FragCastFineTuneOutcome.parse("rt", 0, existingFile(), noExport);
-        assertFalse(outcome.exported);
-        assertNotNull(outcome.unusableReason());
+        List<String> noExport = new ArrayList<>(RT_LOG);
+        assertTrue(noExport.removeIf(line -> line.contains("Wrote fine-tuned")));
+        FragCastFineTuneOutcome outcome = FragCastFineTuneOutcome.parse(0, existingFile(), noExport);
+        assertFalse(outcome.exported, "the line naming the written file was read as the export");
+        assertEquals("FragCast reported no exported model", outcome.unusableReason());
 
-        assertNotNull(FragCastFineTuneOutcome.parse("rt", 1, existingFile(), RT_LOG)
+        assertNotNull(FragCastFineTuneOutcome.parse(1, existingFile(), RT_LOG)
                 .unusableReason(), "a failing exit code was used");
-        assertNotNull(FragCastFineTuneOutcome.parse("rt", 0, new File("nope.onnx"), RT_LOG)
+        assertNotNull(FragCastFineTuneOutcome.parse(0, new File("nope.onnx"), RT_LOG)
                 .unusableReason(), "a missing weights file was used");
     }
 
@@ -707,7 +628,7 @@ public class FragCastFineTuneCallerTest {
     // that apart from a broken run by reading the log text would make the wording an interface.
     @Test
     public void alibraryWithNothingToTrainOnIsSkippedNotFailed() {
-        FragCastFineTuneOutcome outcome = FragCastFineTuneOutcome.parse("im",
+        FragCastFineTuneOutcome outcome = FragCastFineTuneOutcome.parse(
                 FragCastFineTuneOutcome.EXIT_NO_TRAINING_DATA, existingFile(), Arrays.asList(
                         "[t WARN] lib.tsv: skipped 26468 of 32023 precursors that FragCast cannot train on",
                         "[t ERROR] --train has 0 precursor(s) FragCast can train on; at least 2 are needed"));
@@ -719,7 +640,7 @@ public class FragCastFineTuneCallerTest {
     @Test
     public void anordinaryFailureIsNotMistakenForAnEmptyLibrary() {
         for (int code : new int[] {1, 2, 101, -1}) {
-            assertFalse(FragCastFineTuneOutcome.parse("rt", code, existingFile(), RT_LOG).noTrainingData(),
+            assertFalse(FragCastFineTuneOutcome.parse(code, existingFile(), RT_LOG).noTrainingData(),
                     "exit code " + code + " was read as an empty library");
         }
     }
@@ -734,49 +655,17 @@ public class FragCastFineTuneCallerTest {
                 + "have 4 comma-separated fields (name@site,composition,loss_composition,mass)";
         List<String> refused = Arrays.asList("[2026-12-04 21:27:47 INFO] FragCast v0.7.0",
                 "error: " + reason);
-        FragCastFineTuneOutcome outcome = FragCastFineTuneOutcome.parse("rt", 1, existingFile(), refused);
+        FragCastFineTuneOutcome outcome = FragCastFineTuneOutcome.parse(1, existingFile(), refused);
         assertEquals(reason, outcome.customModsRefusal);
         assertNotNull(outcome.unusableReason());
         assertFalse(outcome.noTrainingData());
 
-        assertNull(FragCastFineTuneOutcome.parse("rt", 0, existingFile(), refused).customModsRefusal,
+        assertNull(FragCastFineTuneOutcome.parse(0, existingFile(), refused).customModsRefusal,
                 "a run that exited 0 was read as a refusal");
-        assertNull(FragCastFineTuneOutcome.parse("rt", 1, existingFile(),
+        assertNull(FragCastFineTuneOutcome.parse(1, existingFile(),
                 Arrays.asList("error: --train: no such file lib.tsv")).customModsRefusal,
                 "another fatal error was read as a refusal of the custom mods");
-        assertNull(FragCastFineTuneOutcome.parse("rt", 1, existingFile(), RT_LOG).customModsRefusal);
-    }
-
-    // FragCast decides whether a training set is big enough to learn from, by selecting the best
-    // epoch against its own held-out slice. A size floor here would override that with a number
-    // MSBooster invented, so even a handful of precursors produces a model like any other.
-    @Test
-    public void asmallTrainingSetIsUsedWhateverItsSize() {
-        FragCastFineTuneOutcome outcome = FragCastFineTuneOutcome.parse("rt", 0, existingFile(),
-                Arrays.asList(
-                        "[t INFO] Loaded train n=7 (0.01s), eval n=1",
-                        "[t INFO] Baseline: Pearson=0.7800 MAE=34.688s",
-                        "[t INFO] Fine-tuned: Pearson=0.7830 Spearman=0.7800 MAE=34.100s RMSE=40.100s",
-                        "[t INFO] Wrote fine-tuned model (de-normalized to physical units, "
-                                + "mu=49.4343 sd=40.0534) -> out.onnx"));
-        assertEquals(7, outcome.trainCount);
-        assertNull(outcome.unusableReason(), "a 7-precursor run was refused on size");
-    }
-
-    // The held-out slice is FragCast's own, and an empty one means it selected the best epoch
-    // against nothing. The count is worth reading in the log, but the weights it wrote are still
-    // the weights the user asked for.
-    @Test
-    public void amodelScoredAgainstAnEmptyHoldoutIsStillUsed() {
-        FragCastFineTuneOutcome outcome = FragCastFineTuneOutcome.parse("rt", 0, existingFile(),
-                Arrays.asList(
-                        "[t INFO] Loaded train n=2697 (0.16s), eval n=0",
-                        "[t INFO] Baseline: Pearson=0.7800 MAE=34.688s",
-                        "[t INFO] Fine-tuned: Pearson=0.9200 Spearman=0.9100 MAE=12.400s RMSE=18.100s",
-                        "[t INFO] Wrote fine-tuned model (de-normalized to physical units, "
-                                + "mu=49.4343 sd=40.0534) -> out.onnx"));
-        assertEquals(0, outcome.evalCount);
-        assertNull(outcome.unusableReason(), "a model was refused for the size of FragCast's holdout");
+        assertNull(FragCastFineTuneOutcome.parse(1, existingFile(), RT_LOG).customModsRefusal);
     }
 
     /** A real, non-empty file standing in for exported weights. */

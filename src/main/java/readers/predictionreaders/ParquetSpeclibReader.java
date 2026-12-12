@@ -23,7 +23,6 @@ import peptideptmformatting.PeptideFormatter;
 import predictions.PredictionEntry;
 import predictions.PredictionEntryHashMap;
 import utils.Multithreader;
-import utils.ProgressReporter;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -38,7 +37,6 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import static peptideptmformatting.PTMhandler.setUnimodObo;
-import static utils.Print.printInfo;
 
 /**
  * Reads a FragCast (or any DIA-NN-style) spectral library written as a Parquet file
@@ -90,7 +88,6 @@ public class ParquetSpeclibReader implements LibraryPredictionMapper {
 
     public ParquetSpeclibReader(String file, ExecutorService executorService,
                                 HashSet<String> allowedPrecursors) throws Exception {
-        printInfo("Reading " + file);
         setUnimodObo();
 
         //1) stream parquet rows (in file order) and group consecutive rows by (modSeq, charge)
@@ -101,7 +98,6 @@ public class ParquetSpeclibReader implements LibraryPredictionMapper {
             return;
         }
         Set<String> ignoredFragmentIonTypesSet = FragmentIonConstants.makeIgnoredFragmentIonTypes();
-        ProgressReporter pr = new ProgressReporter(groups.size());
         Multithreader mt = new Multithreader(groups.size(), Constants.numThreads);
         List<Future> futureList = new ArrayList<>(Constants.numThreads);
         for (int j = 0; j < Constants.numThreads; j++) {
@@ -136,7 +132,6 @@ public class ParquetSpeclibReader implements LibraryPredictionMapper {
                         pred.setIM(g.im);
                         allPreds.put(basePep, pred);
                     }
-                    pr.progress();
                 }
             }));
         }

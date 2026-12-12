@@ -28,9 +28,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 
-import static utils.Print.printError;
-import static utils.Print.printInfo;
-
 public class InstrumentUtils {
     //TODO: support for astral model?
 
@@ -49,40 +46,35 @@ public class InstrumentUtils {
                 String analyzer = instrument == null ? "" : Objects.toString(instrument.getAnalyzer(), "");
                 for (String k : LumosKeys) {
                     if (model.contains(k) || analyzer.contains(k)) {
-                        printInfo("Instrument detected: LUMOS");
                         Constants.instrument = "LUMOS";
                         return "LUMOS";
                     }
                 }
                 for (String k : QEKeys) {
                     if (model.contains(k) || analyzer.contains(k)) {
-                        printInfo("Instrument detected: QE");
                         Constants.instrument = "QE";
                         return "QE";
                     }
                 }
                 for (String k : SciexTOFKeys) {
                     if (model.contains(k) || analyzer.contains(k)) {
-                        printInfo("Instrument detected: SCIEXTOF");
                         Constants.instrument = "SCIEXTOF";
                         return "SCIEXTOF";
                     }
                 }
                 for (String k : timsTOFKeys) {
                     if (model.contains(k) || analyzer.contains(k)) {
-                        printInfo("Instrument detected: TIMSTOF");
                         Constants.instrument = "TIMSTOF";
                         return "TIMSTOF";
                     }
                 }
                 for (String k : ThermoTOFKeys) {
                     if (model.contains(k) || analyzer.contains(k)) {
-                        printInfo("Instrument detected: Astral");
                         Constants.instrument = "THERMOTOF";
                         return "THERMOTOF";
                     }
                 }
-                printInfo(undetectedInstrumentMessage(model, analyzer));
+                //no line about it: FragCast, the default predictor, does not use the instrument
                 Constants.instrument = "QE";
                 return "QE"; //default if nothing found
             } catch (FileParsingException e) {
@@ -108,14 +100,6 @@ public class InstrumentUtils {
             //a reader failure on an odd run header; the QE default has always covered it
             return null;
         }
-    }
-
-    //names the model and analyzer that matched no keyword, so the log shows what the mzML said
-    private static String undetectedInstrumentMessage(String model, String analyzer) {
-        return "Could not detect instrument type from model [" + model + "], analyzer [" + analyzer + "]. " +
-                "Setting to QE. " +
-                "If a different instrument was used, specify using '--instrument' via the command line " +
-                "or 'instrument=' in the param file.";
     }
 
     //the run's instrument as a Koina model is sent it (KoinaModelSpec.InstrumentMap)

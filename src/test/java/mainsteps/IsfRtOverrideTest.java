@@ -16,6 +16,7 @@ package mainsteps;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.AfterEach;
@@ -77,9 +78,6 @@ class IsfRtOverrideTest {
         assertEquals("EPTIDEK|2", pep.name, "everything but RT stays the ISF's own");
         assertEquals(new IsfAnnotation("n[42.0106]PEPTM[15.9949]IDEK", 3).parentBaseCharge, pep.rtPeptide,
                 "RT calibration follows the peptide the RT was predicted for");
-        assertEquals(1, override.matched());
-        assertEquals(1, override.overridden());
-        assertEquals(0, override.fallbacks());
     }
 
     @Test
@@ -89,7 +87,6 @@ class IsfRtOverrideTest {
         assertEquals(ISF_OWN_RT, pep.RT);
         assertFalse(pep.isISF);
         assertEquals("EPTIDEK|2", pep.rtPeptide);
-        assertEquals(0, override.matched());
     }
 
     @Test
@@ -99,9 +96,7 @@ class IsfRtOverrideTest {
         assertEquals(ISF_OWN_RT, pep.RT);
         assertTrue(pep.isISF, "still an ISF, so still kept out of the RT fits");
         assertEquals("EPTIDEK|2", pep.rtPeptide, "its own RT, so its own calibration curve");
-        assertEquals(1, override.matched());
-        assertEquals(0, override.overridden());
-        assertEquals(1, override.fallbacks());
+        assertNull(override.parentPrediction(new IsfAnnotation("PEPTIDEKAAA", 2), allPreds));
     }
 
     @Test
@@ -109,7 +104,8 @@ class IsfRtOverrideTest {
         PeptideObj pep = psm(new IsfAnnotation("PEPTIDEKR", 2));
 
         assertEquals(ISF_OWN_RT, pep.RT);
-        assertEquals(1, override.fallbacks());
+        assertNull(override.parentPrediction(new IsfAnnotation("PEPTIDEKR", 2), allPreds),
+                "a parent prediction without an RT is no parent prediction");
     }
 
     @Test

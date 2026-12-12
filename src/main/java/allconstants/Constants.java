@@ -17,7 +17,6 @@ package allconstants;
 import readers.datareaders.FastaReader;
 import utils.CaseInsensitiveHashSet;
 import utils.MyFileUtils;
-import utils.Print;
 
 import java.io.File;
 import java.util.HashMap;
@@ -425,7 +424,6 @@ public class Constants implements ConstantsInterface {
                 } else { //file
                     outputDirectory = newFile.getAbsoluteFile().getParent() + File.separator + "MSBooster";
                 }
-                Print.printInfo("Creating output folder at " + outputDirectory);
                 MyFileUtils.createWholeDirectory(outputDirectory);
             }
             figureDirectory = outputDirectory + File.separator + "MSBooster_plots";

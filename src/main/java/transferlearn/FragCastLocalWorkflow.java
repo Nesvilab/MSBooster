@@ -18,6 +18,7 @@ import allconstants.Constants;
 import allconstants.FragCastModels;
 import allconstants.FragCastWeights;
 import mainsteps.FragCastTransferLearner;
+import mainsteps.MainClass;
 import mainsteps.ParameterUtils;
 import modelcallers.FragCastFineTuneCaller;
 import peptideptmformatting.PTMhandler;
@@ -47,7 +48,8 @@ import static utils.Print.printInfo;
  * epoch against.
  *
  * <p>It fine-tunes and stops. The product is one zip holding every model it wrote, named in the
- * output as {@code FragCastModelZip}; rescoring with it is a separate run, told to load that zip.
+ * last line of the output; rescoring with it is a separate run, told to load that zip as
+ * {@code FragCastModelZip}.
  * Splitting the two is what lets FragPipe queue them as the separate steps they are.
  *
  * <p>Every model FragCast exports is used: nothing here withholds one for scoring worse than the
@@ -82,8 +84,9 @@ public class FragCastLocalWorkflow {
 
     public static void main(String[] args) throws Exception {
         Locale.setDefault(Locale.US);
+        //a bad parameter is a FatalException with a message, printed as one line; a bug keeps its trace
         Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
-            e.printStackTrace();
+            MainClass.printFatal(e);
             System.exit(1);
         });
 
@@ -157,8 +160,8 @@ public class FragCastLocalWorkflow {
 
     /**
      * The library path: fine-tune on a library the caller already has and stop. Nothing is rescored,
-     * because a library carries no pin files - the output is the models, and their paths are printed
-     * so a later run can name them.
+     * because a library carries no pin files - the output is the model bundle, and its path is
+     * printed so a later run can name it.
      *
      * @param customMods what {@code --custom-mods} named, or {@code null} when it was not given
      *                   (see {@link #paramsArgs})
@@ -194,7 +197,6 @@ public class FragCastLocalWorkflow {
                     ". Name a writable one with --output-dir.");
             System.exit(1);
         }
-        printInfo("Writing any fine-tuned models to " + dir.getPath());
 
         FragCastWeights before = FragCastWeights.fromConstants();
         //no pin files here, so the job's models are whatever the parameter file selects: the MS2
@@ -214,7 +216,7 @@ public class FragCastLocalWorkflow {
         if (accepted.equals(before)) {
             //every runnable task was skipped, failed, or left no usable weights, so there is no
             //new ONNX file to name in a later run's parameters
-            Print.printError("No fine-tuned model was produced: every task was skipped, failed, or " +
+            Print.printWarn("No fine-tuned model was produced: every task was skipped, failed, or " +
                     "finished without usable weights. The pretrained FragCast models are unchanged.");
             System.exit(0);
         }
@@ -222,22 +224,13 @@ public class FragCastLocalWorkflow {
         //one zip is what a person wants to keep, copy, or hand to FragPipe's MSBooster panel
         File bundle = FragCastTransferLearner.writeBundle(accepted, dir,
                 basename.isEmpty() ? FragCastTransferLearner.DEFAULT_BUNDLE_BASENAME : basename);
-
-        printInfo("Add this to your msbooster_params.txt to rescore with the fine-tuned models:");
         if (bundle != null) {
-            printInfo("  FragCastModelZip = " + bundle.getAbsolutePath());
             //the loose ONNX files were the ingredients; the bundle is the product, and everything
             //downstream of this workflow opens the bundle. Kept only when there is no bundle to
-            //open, which is the one case where they are the only copy of what was produced.
-            int removed = FragCastTransferLearner.deleteLooseModels(accepted, before);
-            if (removed > 0) {
-                printInfo("  (" + removed + " loose ONNX file(s) removed; the bundle holds them)");
-            }
-        } else {
-            //no bundle, so the individual models are the only way to name what was produced
-            report("FragCastRtOnnx", accepted.rtOnnx, before.rtOnnx);
-            report("FragCastImOnnx", accepted.imOnnx, before.imOnnx);
-            report("FragCastSpecOnnx", accepted.specOnnx, before.specOnnx);
+            //open, which is the one case where they are the only copy of what was produced - and
+            //writeBundle has then already said where they are.
+            FragCastTransferLearner.deleteLooseModels(accepted, before);
+            printInfo("Wrote fine-tuned FragCast models to " + bundle.getAbsolutePath());
         }
         System.exit(0);
     }
@@ -274,12 +267,6 @@ public class FragCastLocalWorkflow {
         }
         File parent = new File(library).getAbsoluteFile().getParentFile();
         return new File(parent, "fragcast_transfer");
-    }
-
-    private static void report(String param, String accepted, String before) {
-        if (!accepted.equals(before)) {
-            printInfo("  " + param + " = " + accepted);
-        }
     }
 
 }

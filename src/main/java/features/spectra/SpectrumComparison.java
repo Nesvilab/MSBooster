@@ -39,7 +39,6 @@ import static allconstants.FragmentIonConstants.fragmentGroups;
 import static utils.NumericUtils.floatToDouble;
 import static utils.NumericUtils.sum;
 import static utils.Print.printError;
-import static utils.Print.printInfo;
 import static utils.StatMethods.mean;
 import static utils.StatMethods.medianDouble;
 
@@ -847,8 +846,6 @@ public class SpectrumComparison {
             HashSet<String> ftypes = new HashSet<>(Arrays.asList(predFragmentIonTypes));
             if (ftypes.size() == 1 && ftypes.contains("unknown")) {
                 return 0; //predictions only include unannotated fragments
-            } else {
-                printInfo(pepObj.name + " contains only fragment ion types " + ftypes);
             }
         }
 
@@ -1024,7 +1021,7 @@ public class SpectrumComparison {
                 returnScore = top6matchedIntensity();
                 break;
             default:
-                printError("No score called " + score + ". Exiting");
+                printError("No score called " + score);
                 System.exit(1);
         }
         return returnScore;

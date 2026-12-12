@@ -297,9 +297,9 @@ one zip holding every model it produced:
 java -cp MSBooster.jar transferlearn.FragCastLocalWorkflow --paramsList msbooster_params.txt --library library.tsv
 ```
 
-It prints the path of that zip as `FragCastModelZip`. Rescoring with it is a separate run, given
-that parameter; FragPipe queues the two as the separate steps they are. `--output-dir` chooses where
-the zip is written and `--basename` its stem; `--custom-mods` names modifications outside UniMod, in
+Its last line, `Wrote fine-tuned FragCast models to <zip>`, names that zip. Rescoring with it is a
+separate run, given it as `FragCastModelZip`; FragPipe queues the two as the separate steps they
+are. `--output-dir` chooses where the zip is written and `--basename` its stem; `--custom-mods` names modifications outside UniMod, in
 the format of FragPipe's Custom modifications field, so that FragCast resolves them instead of
 dropping the precursors carrying them. Every task is handed them as FragCast's own `--custom-mods`,
 and the flag wins over a `FragCastCustomMods` line in the parameter file. A rescoring run has no such
@@ -315,8 +315,8 @@ there overrides MSBooster's. Nothing is checked or filtered. The same options go
 tasks, so name only flags all three accept: `--fast`, for one, is refused by `rt` and `im`. Whitespace
 separates arguments, and `"..."` or `'...'` keeps spaces inside one; there is no escape character, so
 a backslash is just a backslash, and a `#` cannot be part of a value because it starts a comment in
-the parameter file. `fragcast --help` lists the flags and their defaults, and each task's command is
-printed in the run log.
+the parameter file. `fragcast --help` lists the flags and their defaults. The command each task runs
+is not printed.
 
 Each of the three tasks leaves out the decoys. MSBooster passes the parameter file's `decoyPrefix`
 (`rev_` by default) as `--decoy-prefix`, and FragCast leaves out every precursor whose `ProteinId`
@@ -337,18 +337,18 @@ without the `Localization` column unfiltered, with a warning. It is MSBooster's 
 an option of your own, so a task that fails with it set still costs only that task, and a
 `FragCastMinSiteProb` outside [0, 1] stops the run before any task starts.
 
-Each task prints what it measured. This is the run log, not a verdict on the model:
-
-```
-rt:   train=2697 eval=303 Pearson 0.7800 -> 0.9200 MAE 34.688 -> 12.400 s
-im:   skipped: the library carries nothing the im model can be trained on
-spec: train=2684 eval=302 cosine 0.3381 -> 0.4083
-```
-
-Retention time and ion mobility report a correlation and a mean absolute error in the target's own
-units; MS/MS reports cosine similarity and measures no error. The two are worth reading together,
-because correlation is scale-invariant and can improve while the predictions drift away from the
-measurements.
+Each task starts with `Fine-tuning the FragCast RT model` (or `IM`, `Spec`), and FragCast's own
+lines follow, relayed as it prints them: its version, the weights it starts from (`RT model: ...`),
+what it left out of training (how many decoys, in-source fragments and poorly localized precursors
+it skipped, and `Capping to --topk: a random sample of N of M precursors ...` when the library holds
+more precursors than FragCast's `--topk`, 50000 unless you set it), any warnings, and the model it
+wrote (`Wrote fine-tuned model -> <path>`, then `Fine-tuned RT model: <path> (N bytes, SHA-256
+...)`). Its progress is FragCast's `Fine-tuning: N% (epoch e/E), elapsed=..., eta=...` at each 10%
+of the planned epochs (`Fine-tuning: 100% (stopped early at epoch e/E)` when it stops early); it
+prints no training or holdout sizes or accuracy figures. When a
+task has nothing to learn from, FragCast says so first (`--train has 0 precursor(s) FragCast can
+train on; ...`), and MSBooster then skips the task with a line of its own, for example `Skipped the
+IM model: fewer than 2 precursors in the library have an ion mobility FragCast can train on`.
 
 Your library is only ever read, and nothing is written beside it. Peptides FragCast cannot represent
 as written - a residue outside its alphabet, a length past 64, a charge outside 1-6, a delta mass it
@@ -359,7 +359,8 @@ selection, so there is no second library to supply.
 The zip is what you keep, copy, or hand to FragPipe's MSBooster panel as a **Custom** model. Its
 path is deliberately not written back into your parameter file, so a rerun never quietly adapts a
 model on top of a previous adaptation. The loose ONNX files the fine-tune wrote are removed once the
-zip holds them; if the zip could not be written they are kept and named instead.
+zip holds them; if the zip could not be written they are kept, and the warning names the folder
+that holds them.
 
 ### Predicting a library, locally
 
@@ -458,7 +459,7 @@ Costs and caveats worth knowing:
    a library with no ion-mobility column simply skips ion mobility, and says so.
  - Fine-tuning benefits from data, and nothing here rules on whether it got enough: FragCast selects
    the best epoch against its own held-out slice, and whatever it then exports goes into the zip -
-   MSBooster never withholds a model the user asked for on account of the numbers it reports.
+   MSBooster never withholds a model the user asked for.
  - **How the fine-tune runs is FragCast's decision or yours, not MSBooster's.** Epochs, learning
    rate, batch size, warmup, training depth, seed and the held-out fraction are not MSBooster
    parameters: MSBooster omits those flags entirely, so each task trains the way the executable
@@ -501,11 +502,10 @@ Three things about the method are worth understanding before relying on it:
    predict that gradient's minutes rather than an index meaning the same thing in every run. Nothing
    downstream will catch that for you - train on a library whose retention times are already indexed
    (iRT), as DIA-NN, Spectronaut and FragCast libraries are.
- - **Nothing here measures identifications.** Every model FragCast exports is used, and the
-   correlation and error printed alongside it describe how well it predicted held-out peptides -
-   a good proxy for better rescoring, not a guarantee of it, and not something MSBooster withholds a
-   model over. The honest check is to compare identifications at your FDR threshold with and without
-   the fine-tuned model.
+ - **Nothing here measures identifications.** Every model FragCast exports is used. FragCast picks
+   its best epoch by how well it predicts held-out peptides, which is a good proxy for better
+   rescoring but not a guarantee of it. The honest check is to compare identifications at your FDR
+   threshold with and without the fine-tuned model.
 
 How the fine-tune trains is not an MSBooster parameter - it is driven by the flags above, and by any
 FragCast flags you add in `FragCastFineTuneCmdOpts`. The parameter file still names the FragCast

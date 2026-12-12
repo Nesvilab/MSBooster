@@ -33,7 +33,7 @@ import java.util.stream.IntStream;
 
 import static allconstants.Constants.minLinearRegressionSize;
 import static utils.Print.printError;
-import static utils.Print.printInfo;
+import static utils.Print.printWarn;
 
 /**
  * Assembles the (experimental, predicted) anchor arrays used for RT and IM
@@ -93,7 +93,7 @@ public class LoessUtilities {
             } else if (mode.equals("IM")) {
                 value = scanNumObj.IM;
             } else {
-                printError("Mode must be RT or IM. Exiting.");
+                printError("Mode must be RT or IM");
                 System.exit(1);
             }
             if (Float.isNaN(value)) {
@@ -164,8 +164,6 @@ public class LoessUtilities {
 
         if (expValues.size() < minLinearRegressionSize &&
                 Constants.loessEscoreCutoff < 0.01 && numPSMsIgnoreEvalue > 0) { //no more e score threshold
-            printInfo("Not enough high quality PSMs for " + mode + " regression with escore cutoff of "
-                    + Constants.loessEscoreCutoff + ". Relaxing escore cutoff to 0.01");
             regressionSize = minLinearRegressionSize;
 
             expValues = new ArrayList<>();
@@ -314,31 +312,26 @@ public class LoessUtilities {
             //if negative, use all
             //can consider e score cutoff in constants
             int sizeLimit = thisExpValues.size();
-            StringBuilder messageEnding = new StringBuilder(" precursors");
+            String forCharge = "";
             String defaultValue = "0";
             if (mode.equals("IM")) {
-                messageEnding.append(" for charge ").append(charge);
+                forCharge = " for charge " + charge;
                 defaultValue = "500";
             }
             if (sizeLimit < minLinearRegressionSize) { //hard coded
                 if (numPSMsIgnoreEvalue != 0) {
                     if (mass.isEmpty() || mass.equals("others")) {
-                        printInfo("Warning: not enough target precursors (" + sizeLimit + ") are available for regression" +
-                                ", setting " + mode + " scores equal to " + defaultValue);
+                        printWarn("Not enough target precursors (" + sizeLimit + ") are available for " + mode
+                                + " regression" + forCharge + ", setting " + mode + " scores equal to " + defaultValue);
                         //just so that there's an output
                         massToDataMap.put(mass, null);
                     } else {
-                        printInfo("Warning: not enough target precursors (" + sizeLimit + ") are available for regression" +
-                                " for mass " + mass + ", will use " + mode + " calibration curve for regular peptides if available");
+                        printWarn("Not enough target precursors (" + sizeLimit + ") are available for " + mode
+                                + " regression" + forCharge + " for mass " + mass + ", will use " + mode
+                                + " calibration curve for regular peptides if available");
                     }
                 }
             } else if (regressionSize > 0 && regressionSize <= sizeLimit) {
-
-                if (mass.isEmpty()) {
-                    printInfo(mode + " regression using " + regressionSize + messageEnding);
-                } else {
-                    printInfo(mode + " regression for mass " + mass + " using " + regressionSize + messageEnding);
-                }
                 int[] sortedIndices = IntStream.range(0, thisEscores.size())
                         .boxed().sorted(Comparator.comparing(thisEscores::get))
                         .mapToInt(ele -> ele).toArray();
@@ -356,11 +349,6 @@ public class LoessUtilities {
                 finalPeptides = newFinalPeptides;
                 massToDataMap.put(mass, thisValues);
             } else {
-                if (mass.isEmpty()) {
-                    printInfo(mode + " regression using " + sizeLimit + messageEnding);
-                } else {
-                    printInfo(mode + " regression for mass " + mass + " using " + sizeLimit + messageEnding);
-                }
                 double[][] thisValues = new double[2][];
                 thisValues[0] = thisExpValues.stream().mapToDouble(i -> i).toArray();
                 thisValues[1] = thisPredValues.stream().mapToDouble(i -> i).toArray();

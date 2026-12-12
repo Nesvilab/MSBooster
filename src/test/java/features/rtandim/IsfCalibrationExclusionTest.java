@@ -30,6 +30,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import mainsteps.IsfRtOverride;
 import mainsteps.MzmlScanNumber;
+import mainsteps.PeptideObj;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -107,11 +108,13 @@ class IsfCalibrationExclusionTest {
                     scanNum, 0f);
             msn.ms2LowerLimit = 100d;
             msn.ms2UpperLimit = 2000d;
-            msn.setPeptideObject(new PeptideFormatter(peptide, 2, "base"), 1, 1, GOOD_ESCORE, allPreds, true,
-                    isIsf ? isf : null, override);
+            PeptideObj pep = msn.setPeptideObject(new PeptideFormatter(peptide, 2, "base"), 1, 1, GOOD_ESCORE,
+                    allPreds, true, isIsf ? isf : null, override);
+            if (isIsf) {
+                assertEquals(PARENT_RT, pep.RT, "fixture: every ISF PSM took the parent's RT");
+            }
             mgf.scanNumberObjects.put(scanNum, msn);
         }
-        assertEquals(ISF_PSMS, override.overridden(), "fixture: every ISF PSM took the parent's RT");
         return new MzmlReader(mgf);
     }
 

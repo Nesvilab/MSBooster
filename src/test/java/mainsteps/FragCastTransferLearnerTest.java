@@ -19,8 +19,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -85,7 +87,7 @@ public class FragCastTransferLearnerTest {
                 .withTask("rt", finetunedRt.toString())
                 .withTask("spec", finetunedSpec.toString());
 
-        assertEquals(2, FragCastTransferLearner.deleteLooseModels(accepted, before));
+        FragCastTransferLearner.deleteLooseModels(accepted, before);
         assertFalse(Files.exists(finetunedRt), "the fine-tuned RT model was kept");
         assertFalse(Files.exists(finetunedSpec), "the fine-tuned MS2 model was kept");
         assertTrue(Files.exists(pretrained),
@@ -100,17 +102,28 @@ public class FragCastTransferLearnerTest {
         Files.write(weights, "onnx".getBytes(StandardCharsets.UTF_8));
         FragCastWeights before = FragCastWeights.base().withTask("rt", weights.toString());
 
-        assertEquals(0, FragCastTransferLearner.deleteLooseModels(before, before));
+        FragCastTransferLearner.deleteLooseModels(before, before);
         assertTrue(Files.exists(weights));
     }
 
     // A path naming a file that is not there is passed over rather than reported: FragCast can
-    // finish a task without exporting anything, and the caller has already said so.
+    // finish a task without exporting anything, and the caller has already said so. Trying to
+    // delete it would fail and warn that a file which never existed could not be removed.
     @Test
     public void aPathThatNamesNoFileIsPassedOver(@TempDir Path dir) {
         FragCastWeights before = FragCastWeights.base();
         FragCastWeights accepted = before.withTask("rt", dir.resolve("absent.onnx").toString());
-        assertEquals(0, FragCastTransferLearner.deleteLooseModels(accepted, before));
+
+        PrintStream out = System.out;
+        ByteArrayOutputStream printed = new ByteArrayOutputStream();
+        try {
+            System.setOut(new PrintStream(printed, true, StandardCharsets.UTF_8));
+            FragCastTransferLearner.deleteLooseModels(accepted, before);
+        } finally {
+            System.setOut(out);
+        }
+        assertEquals("", printed.toString(StandardCharsets.UTF_8),
+                "an absent model was reported as one that could not be removed");
     }
 
     // --- which failed task ends the run ---------------------------------------------------------
@@ -136,18 +149,18 @@ public class FragCastTransferLearnerTest {
 
     private static FragCastFineTuneOutcome exported(FragCastFineTuneJob job) throws IOException {
         Files.write(job.saveOnnx.toPath(), "onnx".getBytes(StandardCharsets.UTF_8));
-        return FragCastFineTuneOutcome.parse(job.task, 0, job.saveOnnx,
+        return FragCastFineTuneOutcome.parse(0, job.saveOnnx,
                 List.of("[t INFO] Wrote fine-tuned model -> " + job.saveOnnx));
     }
 
     private static FragCastTransferLearner.Trainer exitsWith(int code) {
-        return job -> FragCastFineTuneOutcome.parse(job.task, code, job.saveOnnx,
+        return job -> FragCastFineTuneOutcome.parse(code, job.saveOnnx,
                 List.of("[t ERROR] unknown arg: --bogus"));
     }
 
     /** Exit 0 and no export line, as an rt --grid sweep ends. */
     private static FragCastFineTuneOutcome wroteNothing(FragCastFineTuneJob job) {
-        return FragCastFineTuneOutcome.parse(job.task, 0, job.saveOnnx, List.of("[t INFO] grid done"));
+        return FragCastFineTuneOutcome.parse(0, job.saveOnnx, List.of("[t INFO] grid done"));
     }
 
     private static FragCastFineTuneOutcome cannotStart(FragCastFineTuneJob job) throws IOException {
@@ -172,7 +185,7 @@ public class FragCastTransferLearnerTest {
         FakeFragCast fake = new FakeFragCast("spec", job -> {
             assertTrue(job.baseOnnx.endsWith("FragCast-Spec-Fast.onnx"), job.baseOnnx);
             Files.write(job.saveOnnx.toPath(), "onnx".getBytes(StandardCharsets.UTF_8));
-            return FragCastFineTuneOutcome.parse(job.task, 0, job.saveOnnx,
+            return FragCastFineTuneOutcome.parse(0, job.saveOnnx,
                     List.of("[t INFO] Wrote fine-tuned FAST model -> " + job.saveOnnx));
         });
         FragCastWeights accepted = FragCastTransferLearner.fineTuneAll(FragCastWeights.base(),
@@ -291,7 +304,7 @@ public class FragCastTransferLearnerTest {
             "composition: expected an element symbol at '2H(6)N(7)O(3)S(1)'";
 
     private static FragCastTransferLearner.Trainer refusesTheCustomMods() {
-        return job -> FragCastFineTuneOutcome.parse(job.task, 1, job.saveOnnx,
+        return job -> FragCastFineTuneOutcome.parse(1, job.saveOnnx,
                 List.of("[2026-12-04 21:27:47 INFO] FragCast v0.7.0", "error: " + ISOTOPE_REFUSAL));
     }
 

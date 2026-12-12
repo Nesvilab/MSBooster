@@ -24,7 +24,6 @@ import readers.datareaders.MzmlReader;
 import readers.datareaders.PinReader;
 import umich.ms.fileio.exceptions.FileParsingException;
 import utils.NumericUtils;
-import utils.ProgressReporter;
 import utils.StatMethods;
 
 import java.io.IOException;
@@ -64,13 +63,11 @@ public class FeatureCalculator {
         private final int specIdx;
         private final int pepIdx;
         private final int scanNumIdx;
-        private final ProgressReporter pr;
-        public calcFeat(String line, int specIdx, int pepIdx, int scanNumIdx, ProgressReporter pr) {
+        public calcFeat(String line, int specIdx, int pepIdx, int scanNumIdx) {
             this.line = line;
             this.specIdx = specIdx;
             this.pepIdx = pepIdx;
             this.scanNumIdx = scanNumIdx;
-            this.pr = pr;
         }
 
         @Override
@@ -377,15 +374,13 @@ public class FeatureCalculator {
                     }
                 }
             }
-            pr.progress();
         }
     }
 
     public void calculate(ExecutorService executorService) throws IOException, ExecutionException, InterruptedException {
-        ProgressReporter pr = new ProgressReporter(pin.getLength());
         mzml.futureList.clear();
         while (pin.next(false)) {
-            calcFeat task = new calcFeat(pin.line, pin.specIdx, pin.pepIdx, pin.scanNumIdx, pr);
+            calcFeat task = new calcFeat(pin.line, pin.specIdx, pin.pepIdx, pin.scanNumIdx);
             mzml.futureList.add(executorService.submit(task));
         }
         for (Future future : mzml.futureList) {

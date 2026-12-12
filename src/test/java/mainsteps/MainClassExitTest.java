@@ -169,7 +169,7 @@ class MainClassExitTest {
     }
 
     private record Run(int status, String out) {
-        //exit status 1, the reason as an error line, then "Exiting", and no stack trace
+        //exit status 1, the reason as the one error line, and no stack trace
         void assertEndedWith(String reason) {
             assertEquals(1, status, out);
             List<String> errors = new ArrayList<>();
@@ -179,9 +179,8 @@ class MainClassExitTest {
                     errors.add(line.substring(at + "[ERROR] - ".length()));
                 }
             }
-            assertEquals(2, errors.size(), out);
+            assertEquals(1, errors.size(), out);
             assertTrue(errors.get(0).startsWith(reason), out);
-            assertEquals("Exiting", errors.get(1), out);
             assertFalse(out.contains("\tat "), out);
         }
     }

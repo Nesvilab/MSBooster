@@ -22,6 +22,7 @@ import readers.datareaders.PinReader;
 import umich.ms.datatypes.LCMSDataSubset;
 import umich.ms.datatypes.scan.IScan;
 import umich.ms.fileio.exceptions.FileParsingException;
+import utils.FatalException;
 import utils.InstrumentUtils;
 
 import java.io.File;
@@ -177,7 +178,7 @@ public class PinMzmlMatcher {
             if (mzmlFileMap.containsKey(baseName)) {
                 mzmlFiles[i] = mzmlFileMap.get(baseName);
             } else { //no matching mzml file
-                throw new IllegalArgumentException("No matching mzml/mgf file for " + baseName + ".pin, " +
+                throw new FatalException("No matching mzml/mgf file for " + baseName + ".pin, " +
                         "please check that provided mzml/mgf directories contain proper mzml/mgf files.");
             }
         }

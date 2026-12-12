@@ -29,6 +29,7 @@ import java.util.*;
 import java.util.stream.Collectors;
 
 import static utils.Print.printError;
+import static utils.Print.printWarn;
 
 public class PTMhandler {
     //handling of PTMs, all in one location.
@@ -181,7 +182,6 @@ public class PTMhandler {
                 delimiter = "\t";
             } else {
                 printError("Invalid modification file: " + modPath);
-                printError("Exiting");
                 System.exit(1);
             }
 
@@ -193,12 +193,10 @@ public class PTMhandler {
 
             if (massIdx == -1) {
                 printError("Modification file " + modPath + " is missing 'unimod_mass' or 'mod_mass' column");
-                printError("Exiting");
                 System.exit(1);
             }
             if (nameIdx == -1) {
                 printError("Modification file " + modPath + " is missing 'mod_name' column");
-                printError("Exiting");
                 System.exit(1);
             }
 
@@ -299,7 +297,7 @@ public class PTMhandler {
             if (! f.exists()) {
                 printError("When uploading prediction in spectral library in tsv or parquet format, " +
                         "a unimod.obo file must be provided. " +
-                        "In the command line, provide a path at --unimodObo. Exiting.");
+                        "In the command line, provide a path at --unimodObo.");
                 System.exit(1);
             }
             UnimodOboReader uobo = new UnimodOboReader(Paths.get(Constants.unimodObo));
@@ -493,6 +491,11 @@ public class PTMhandler {
         return sb.toString();
     }
 
+    //the UniMod codes formatPeptideSpecificToBase could not resolve, so each is warned about once per run
+    //rather than once per precursor that carries it
+    private static final Set<Integer> unrecognizedUnimods =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     //works for diann
     public static String formatPeptideSpecificToBase(String peptide, Map<Integer, Double> modmap, String brackets) {
         char startBracket = brackets.charAt(0);
@@ -538,7 +541,9 @@ public class PTMhandler {
                 String modMass = String.format("%.4f", modmap.get(unimod));
                 newpeptide = newpeptide.substring(0, newStarts.get(i) + 1) + modMass + newpeptide.substring(newEnds.get(i));
             } catch (Exception ignored) {
-                printError("Did not recognize unimod " + unimod + " in peptide " + peptide + ". Exiting");
+                if (unrecognizedUnimods.add(unimod)) {
+                    printWarn("Did not recognize unimod " + unimod + ", first seen in peptide " + peptide);
+                }
             }
         }
 
@@ -653,12 +658,10 @@ public class PTMhandler {
 
             if (massIdx == -1) {
                 printError("Modification file " + modPath + " is missing 'unimod_mass' or 'mod_mass' column");
-                printError("Exiting");
                 System.exit(1);
             }
             if (nameIdx == -1) {
                 printError("Modification file " + modPath + " is missing 'mod_name' column");
-                printError("Exiting");
                 System.exit(1);
             }
 

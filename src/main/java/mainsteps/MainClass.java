@@ -43,13 +43,23 @@ public class MainClass {
     public static ScheduledThreadPoolExecutor executorService;
 
     public static void main(String[] args) throws Exception {
+        //before the first line: Print's date format takes the default locale when it is first used
+        Locale.setDefault(Locale.US);
+        printInfo(versionNumber);
+        run(args);
+    }
+
+    /**
+     * Everything {@link #main} does but print the version line, for a caller that has printed its own:
+     * FragCastPredictor runs this with createPredFileOnly to collect the peptides of its pin files.
+     */
+    public static void run(String[] args) throws Exception {
+        long runStart = System.nanoTime();
         Locale.setDefault(Locale.US);
         Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
-			e.printStackTrace();
+			printFatal(e);
 			System.exit(1);
 		});
-
-        printInfo(versionNumber);
 
         try {
             HashMap<String, String> params = new HashMap<>();
@@ -77,7 +87,8 @@ public class MainClass {
                             if (f.exists()) {
                                 params.put("fragger", diaPath);
                             } else {
-                                printError("Parameter file not found. Skipping");
+                                printWarn("MSFragger parameter file " + originalFragger +
+                                        " not found, so its search settings are not read");
                                 readParams = false;
                             }
                         }
@@ -101,7 +112,6 @@ public class MainClass {
                 FragCastModelBundle.applyToConstants();
             } catch (IOException e) {
                 printError(e.getMessage());
-                printError("Exiting");
                 System.exit(1);
             }
 
@@ -110,15 +120,14 @@ public class MainClass {
                 Runtime run = Runtime.getRuntime();
                 Constants.numThreads = run.availableProcessors() - 1;
             } //otherwise use user-defined
-            printInfo("Using " + Constants.numThreads + " threads");
             executorService = new ScheduledThreadPoolExecutor(Constants.numThreads);
 
             //check that at least pinPepXMLDirectory and mzmlDirectory are provided
             if (Constants.pinPepXMLDirectory == null) {
-                throw new IllegalArgumentException("pinPepXMLDirectory must be provided");
+                throw new FatalException("pinPepXMLDirectory must be provided");
             }
             if (Constants.mzmlDirectory == null) {
-                throw new IllegalArgumentException("mzmlDirectory must be provided");
+                throw new FatalException("mzmlDirectory must be provided");
             }
             //get matched pin files for mzML files
             PinMzmlMatcher pmMatcher = new PinMzmlMatcher(Constants.mzmlDirectory, Constants.pinPepXMLDirectory);
@@ -127,7 +136,6 @@ public class MainClass {
             HashSet<String> extensions = new HashSet<>(Arrays.asList("png", "pdf"));
             if (!extensions.contains(Constants.plotExtension.toLowerCase())) {
                 printError("plotExtension must be one of png or pdf, not " + Constants.plotExtension);
-                printError("Exiting");
                 System.exit(1);
             }
 
@@ -250,12 +258,11 @@ public class MainClass {
                     //not an error: the ONNX declares its own architecture, so a fine-tuned fast
                     //model runs fast. Said out loud because a Conformer file put here would quietly
                     //run the Conformer for a job that asked for the fast model.
-                    printInfo("FragCastSpecOnnx names the MS2 weights, so " + FragCastModels.FAST +
+                    printWarn("FragCastSpecOnnx names the MS2 weights, so " + FragCastModels.FAST +
                             " selects nothing further; the weights file decides which model runs.");
                 }
             } catch (IllegalArgumentException e) {
                 printError(e.getMessage());
-                printError("Exiting");
                 System.exit(1);
             }
             if (ModelCollections.KoinaRTmodels.contains(Constants.rtModel) ||
@@ -282,7 +289,6 @@ public class MainClass {
             if (createSpectraRTPredFile || Constants.createPredFileOnly) {
                 makeInputFiles(pmMatcher, models, km);
                 if (Constants.createPredFileOnly) {
-                    printInfo("Successfully created input file for prediction model. Stopping here");
                     return;
                 }
             }
@@ -294,13 +300,7 @@ public class MainClass {
             }
 
             //create new pin file with features
-            printInfo("Generating edited pin with following features: " + Arrays.toString(featuresArray));
-            long start = System.nanoTime();
             PercolatorFormatter.editPin(pmMatcher, featuresArray, Constants.editedPinSuffix, executorService);
-            long end = System.nanoTime();
-            long duration = (end - start);
-            printInfo("Feature calculation, edited pin writing, and QC plot generation done in " +
-                    duration / 1000000 + " ms");
             executorService.shutdown();
 
             //delete pred files
@@ -316,6 +316,9 @@ public class MainClass {
             //finalize parameter file with final selected models, citations, and spectral file for PDV
             finalizeParameterFile(models);
 
+            int pins = pmMatcher.pinFiles.length;
+            printInfo("Rescored " + pins + (pins == 1 ? " pin file" : " pin files") + " in " +
+                    String.format("%.1f", (System.nanoTime() - runStart) / 1e9) + "s");
             System.exit(0);
         } catch (Exception e) {
             printFatal(e);
@@ -329,13 +332,13 @@ public class MainClass {
     /**
      * Says why the run stops. A FatalException, such as a KoinaException, also one a task threw on another thread
      * (wrapped in an ExecutionException), carries a message for the user, which is printed as an error; anything
-     * else is printed with its stack trace.
+     * else is printed with its stack trace. The uncaught-exception handlers call it too: this class's own, and those
+     * of FragCastLocalWorkflow and FragCastPredictor, which read the parameters through the same code.
      */
-    static void printFatal(Throwable e) {
+    public static void printFatal(Throwable e) {
         FatalException fatal = FatalException.in(e);
         if (fatal != null) {
             printError(fatal.getMessage());
-            printError("Exiting");
         } else {
             e.printStackTrace();
         }

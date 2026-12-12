@@ -61,7 +61,7 @@ public class ExtensionPlotter {
                                 VectorGraphicsEncoder.VectorGraphicsFormat.PDF));
                 break;
             default:
-                printError(Constants.plotExtension + " not supported for plotting. Exiting");
+                printError(Constants.plotExtension + " not supported for plotting");
                 System.exit(1);
         }
     }

@@ -186,17 +186,7 @@ public class PinReader {
                     readChars = is.read(c);
                 }
 
-                if (count <= 0) {
-                    length = 0;
-                    printInfo(name + " has 0 PSMs");
-                } else {
-                    length = count;
-                    if (length == 1) {
-                        printInfo(name + " has 1 PSM");
-                    } else {
-                        printInfo(name + " has " + length + " PSMs");
-                    }
-                }
+                length = Math.max(count, 0);
             } finally {
                 is.close();
             }

@@ -26,7 +26,6 @@ import peptideptmformatting.PTMhandler;
 import peptideptmformatting.PeptideFormatter;
 import readers.datareaders.FastaReader;
 import transferlearn.fragcast.FragCastModelBundle;
-import utils.ProgressReporter;
 import utils.ProteinLabels;
 
 import java.io.BufferedWriter;
@@ -111,9 +110,12 @@ public class FragCastPredictor {
     }
 
     public static void main(String[] args) throws Exception {
+        //the whole step, for the time on its last line
+        final long startTime = System.nanoTime();
         Locale.setDefault(Locale.US);
+        //a bad parameter is a FatalException with a message, printed as one line; a bug keeps its trace
         Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
-            e.printStackTrace();
+            MainClass.printFatal(e);
             System.exit(1);
         });
 
@@ -303,13 +305,6 @@ public class FragCastPredictor {
         //with what was forwarded, and the peptide-list path applied the file's own casing - the
         //pre-read value is the one answer both paths agree on
         final boolean fast = fastRequested;
-        printInfo("Predicting with " + weights);
-        printInfo(meta.describe());
-        if (annotated && meta.isSet()) {
-            //FragCast predicts into a parquet library either way, and that file is left beside the
-            //library.tsv: it is the one that records the footer
-            printInfo("A library.tsv has no footer: only " + basename + ".parquet records " + MetaFile.FLAG);
-        }
 
         //Clear last run's outputs first. FragCast's COPY overwrites, but a library left from an
         //earlier run under a format this one is not writing would sit there looking current, and
@@ -325,20 +320,29 @@ public class FragCastPredictor {
         //One input file, so one FragCast run. The server path splits its uploads at 500000 peptides
         //because the server takes one job per upload; a local subprocess has no such ceiling, and
         //splitting would only make the model be loaded more than once.
+        //FragCast predicts into a parquet library either way; for a librarytsv run it is left beside
+        //the library.tsv, and it is the one that records the --meta footer
         final File merged = new File(outputDir, basename + ".parquet");
-        printInfo("Predicting into " + merged);
-        final FragCastProcess.Result result = FragCastModelCaller.predictLibrary(
+        final List<String> command = FragCastModelCaller.buildLibraryCommand(
                 inputFile.getAbsolutePath(), merged.getAbsolutePath(), fast, weights,
                 libraryArgs(meta, mzRange));
+        final FragCastProcess.Result result;
+        try {
+            result = FragCastModelCaller.predictLibrary(command);
+        } catch (IOException e) {
+            //a wrong FragCast path, most often: "Cannot run program ..." already says what to fix
+            printError("Could not run FragCast: " + e.getMessage());
+            System.exit(1);
+            return;
+        }
         if (!result.succeeded() || !merged.isFile()) {
-            printError("FragCast did not produce a library for " + inputFile +
-                    " (exit code " + result.exitCode + ")");
             //everything FragCast said is already on the console, streamed as it ran - repeating the
-            //tail here would only print it twice. What it never said is what the code means.
-            final String diagnosis = result.diagnosis();
-            if (!diagnosis.isEmpty()) {
-                printError(diagnosis);
-            }
+            //tail here would only print it twice. What it never said is the command that was run
+            //and what the code means; the command is printed only here, on failure.
+            printError(result.succeeded()
+                    ? "FragCast exited with code 0 but wrote no library to " + merged + ": " +
+                    FragCastProcess.displayCommand(command)
+                    : FragCastModelCaller.failure(result, command));
             System.exit(1);
         }
 
@@ -349,12 +353,11 @@ public class FragCastPredictor {
         toLibrarySchema(merged, meta.footer());
 
         if (!annotated) {
-            printInfo("Total parquet file at " + merged.getAbsolutePath());
+            printInfo("Wrote library to " + merged.getAbsolutePath() + " in " + secondsSince(startTime));
             System.exit(0);
         }
 
         //The gene names come from the FASTA, not from the predictor - neither backend returns them.
-        printInfo("Reading FASTA file");
         final FastaReader fastaReader = new FastaReader(fasta);
         fastaReader.mapProtToGene();
         //With --peptide-list the labels are in that file; without it the peptides came from this
@@ -368,8 +371,13 @@ public class FragCastPredictor {
         try (Connection conn = DriverManager.getConnection("jdbc:duckdb:")) {
             writeLibraryTsv(merged.getAbsolutePath(), tsv, protMap, conn);
         }
-        printInfo("Total file at " + tsv);
+        printInfo("Wrote library to " + tsv + " in " + secondsSince(startTime));
         System.exit(0);
+    }
+
+    /** The time since {@code startNanos}, in seconds to one decimal, as a result line states it. */
+    private static String secondsSince(long startNanos) {
+        return String.format(Locale.US, "%.1fs", (System.nanoTime() - startNanos) / 1e9);
     }
 
     /**
@@ -387,8 +395,9 @@ public class FragCastPredictor {
             throws Exception {
         if (peptideList.isEmpty()) {
             //MainClass only writes the input here and returns; the library is predicted by main
-            //afterwards, from the Constants this run leaves - FragCastCustomMods among them
-            MainClass.main(pinPathArgs(params, keepDecoys, model, decoyTag, customMods, fast));
+            //afterwards, from the Constants this run leaves - FragCastCustomMods among them. run,
+            //not main: this step has printed its own version line
+            MainClass.run(pinPathArgs(params, keepDecoys, model, decoyTag, customMods, fast));
             return new File(Constants.spectraRTPrefix + ".tsv");
         }
 
@@ -396,7 +405,13 @@ public class FragCastPredictor {
         ParameterUtils.processCommandLineInputs(
                 peptideListArgs(params, keepDecoys, model, decoyTag, customMods), paramsMap);
         ParameterUtils.updateConstants(paramsMap);
-        FragCastModelBundle.applyToConstants();
+        try {
+            FragCastModelBundle.applyToConstants();
+        } catch (IOException e) {
+            //a bundle that cannot be used is bad input, and the message says what is wrong with it
+            printError(e.getMessage());
+            System.exit(1);
+        }
 
         final File out = new File(Constants.spectraRTPrefix + ".tsv");
         writeFragCastInput(peptideList, out, minCharge, maxCharge, mzRange);
@@ -541,13 +556,6 @@ public class FragCastPredictor {
              Statement stmt = conn.createStatement();
              BufferedWriter writer = Files.newBufferedWriter(out.toPath())) {
 
-            final ResultSet count = stmt.executeQuery(
-                    "SELECT COUNT(*) FROM read_parquet('" + peptideListParquet.replace("'", "''") + "')");
-            count.next();
-            final int rows = count.getInt(1);
-            printInfo(rows + " peptides to convert");
-            final ProgressReporter pr = new ProgressReporter(rows);
-
             //The same three things the AlphaPeptDeep input carries, in FragCast's own dialect:
             //proteins is what it fills ProteinId, AllMappedProteins and Proteotypic from, and
             //is_decoy is what tells it which rows are decoys - kept in the library under
@@ -562,7 +570,6 @@ public class FragCastPredictor {
                     final String proteins = rs.getString("proteins");
                     final boolean isDecoy = rs.getBoolean("is_decoy");
                     if (peptide == null || peptide.isEmpty()) {
-                        pr.progress();
                         continue;
                     }
                     //the list carries the charge glued to the end of the peptide, as the server path
@@ -579,7 +586,6 @@ public class FragCastPredictor {
                     } else {
                         writeOne(writer, peptide, charge, proteins, isDecoy, mzRange);
                     }
-                    pr.progress();
                 }
             }
         }
@@ -651,20 +657,12 @@ public class FragCastPredictor {
      */
     static void toLibrarySchema(File parquet, Map<String, String> footer) throws SQLException, IOException {
         final File projected = new File(parquet.getAbsolutePath() + ".apd.parquet");
-        final long startTime = System.nanoTime();
         try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
              Statement stmt = conn.createStatement()) {
             final Map<String, String> columns = columnTypes(stmt, parquet);
             if (inLibrarySchema(columns)) {
-                printInfo(parquet.getAbsolutePath() + " (" + Helpers.fileSize(parquet) + ") is already " +
-                        "in the library schema: no parquet-to-parquet conversion needed");
                 return;
             }
-            //Said out loud, and by file name, because it is a whole pass over the library - every row
-            //read and written again - which on a FASTA-scale one is minutes, and minutes with nothing
-            //printed look like a hang.
-            printInfo("Converting the library to the library schema: reading " + parquet.getAbsolutePath() +
-                    " (" + Helpers.fileSize(parquet) + ") and writing " + projected.getAbsolutePath());
             stmt.execute("COPY (SELECT " + librarySelect(columns) +
                     " FROM read_parquet('" + sql(parquet.getAbsolutePath()) + "') " + SOURCE + ") TO '" +
                     sql(projected.getAbsolutePath()) + "' (FORMAT PARQUET" +
@@ -679,9 +677,6 @@ public class FragCastPredictor {
             throw new IOException("Could not replace " + parquet + " with the converted library at " +
                     projected, e);
         }
-        printInfo("Library schema conversion took " + (System.nanoTime() - startTime) / 1000000 +
-                " milliseconds; " + projected.getName() + " (" + Helpers.fileSize(parquet) +
-                ") replaced " + parquet.getAbsolutePath());
     }
 
     /**

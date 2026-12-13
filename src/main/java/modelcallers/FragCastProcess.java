@@ -146,8 +146,14 @@ public class FragCastProcess {
          * is what separates "out of memory" from the rest of them.
          *
          * <p>A {@code --custom-mods} FragCast refused is read off its {@code error:} line too. The
-         * line names the entry FragCast could not read but not where the string came from, which is
-         * a parameter of MSBooster's that FragPipe fills from a field on another tab.
+         * line names the entry FragCast could not read but not where the string came from: the
+         * {@link Constants#FragCastCustomMods} parameter, the {@code --custom-mods} of
+         * {@link transferlearn.FragCastPredictor} that overrides it, or a {@code --custom-mods} among
+         * {@link Constants#FragCastLibraryCmdOpts}. Only a library prediction and rescoring are
+         * diagnosed here ({@link FragCastModelCaller#failure}), and FragPipe hands its custom
+         * modifications to neither - only to a fine-tune, whose refusal
+         * {@link mainsteps.FragCastTransferLearner} reports - so this message does not send the
+         * person to FragPipe's field.
          */
         public String diagnosis() {
             if (succeeded()) {
@@ -157,9 +163,8 @@ public class FragCastProcess {
                 if (line.startsWith(CUSTOM_MODS_REFUSAL)) {
                     return "FragCast refused the modifications outside UniMod it was handed (" +
                             line.substring("error: ".length()) + "). They come from --custom-mods, " +
-                            "or the FragCastCustomMods parameter, which FragPipe fills from its Custom " +
-                            "modifications field, unless FragCast options of your own carry a " +
-                            "--custom-mods; correct the entry FragCast names.";
+                            "or the FragCastCustomMods parameter, unless FragCast options of your own " +
+                            "carry a --custom-mods; correct the entry FragCast names.";
                 }
                 if (line.contains("memory allocation of") && line.contains("failed")) {
                     return "FragCast ran out of memory. A library is held whole until it is written, " +
@@ -212,11 +217,15 @@ public class FragCastProcess {
      * when it is blank.
      *
      * <p>FragCast resolves each inline {@code [mass]} of a peptide against the modifications it is
-     * handed here first and its own UniMod table second. A mass found in neither has no composition,
-     * so FragCast featurizes the residue as unmodified - still using the mass for m/z - and leaves a
-     * training precursor carrying it out of a fine-tune, so a label outside UniMod is never learned.
-     * Every FragCast task reads the flag before it featurizes anything, so both command
-     * builders hand it on: the library prediction and rescoring through
+     * handed here first, those the weights it loads carry second and its own UniMod table last. A
+     * mass found in none of them has no composition, so FragCast featurizes the residue as
+     * unmodified - still using the mass for m/z - and leaves a training precursor carrying it out of
+     * a fine-tune, so a label outside UniMod is never learned. A fine-tune is therefore where the
+     * modifications have to be named: FragCast 0.11.0 or newer stores them in the model it exports
+     * (its ONNX metadata, under {@code custom_mods}) and registers them itself whenever it loads that
+     * model, so a library prediction or a rescoring with those weights needs none. Every FragCast
+     * task reads the flag before it featurizes anything, so both command builders hand it on, when
+     * it is set: the library prediction and rescoring through
      * {@link FragCastModelCaller#buildCommand}, each fine-tune through
      * {@link FragCastFineTuneCaller#buildCommand}. Each puts it after MSBooster's own flags and before
      * the user's options, so FragCast, which takes the last value of a repeated flag, lets a

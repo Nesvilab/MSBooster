@@ -437,10 +437,11 @@ public class FragCastModelCallerTest {
     static final String BIOTIN_LABELS = "BiotinTagL@C,C(21)H(33)N(7)O(3)S(1),,463.23657;" +
             "BiotinTagH@C,C(21)H(27)2H(6)N(7)O(3)S(1),,469.27423";
 
-    // FragCast resolves a mass outside UniMod only against the custom mods it is handed, and predicts
-    // the residue as unmodified without them. They reach it once, as one argument, trimmed and
-    // otherwise exactly as written - MSBooster parses none of it - on the command rescoring runs and
-    // on the library's, which is the same command with more after it.
+    // FragCast resolves a mass outside UniMod only against the custom mods it is handed and, with
+    // 0.11.0 or newer, those the weights it loads carry, and predicts the residue as unmodified
+    // without them. They reach it once, as one argument, trimmed and otherwise exactly as written -
+    // MSBooster parses none of it - on the command rescoring runs and on the library's, which is the
+    // same command with more after it.
     @Test
     public void theCustomModsReachEveryPredictionAsOneArgument() {
         Constants.FragCastCustomMods = "  " + BIOTIN_LABELS + " \t";

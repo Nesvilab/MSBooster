@@ -33,11 +33,12 @@ import static utils.Print.printError;
  * {@link writers.PeptideFileCreator}, where each line is one precursor and each peptide carries its
  * modifications as delta masses (e.g. {@code C[57.0215]}); FragCast resolves those against its full
  * UniMod table, so every modification MSBooster knows is preserved, and a mass outside UniMod against
- * the modifications {@link Constants#FragCastCustomMods} declares. FragCast's {@code build-library}
- * reads the peptide and charge columns (the charge is mandatory per row). A single call predicts RT,
- * IM and MS2 at once and writes a DIA-NN-style spectral library as Parquet - 17 columns
- * in the float/smallint schema the library prediction hands on unchanged, 19 double/int ones from a
- * FragCast older than that - read back by name, either way, by
+ * the modifications {@link Constants#FragCastCustomMods} declares and, with FragCast 0.11.0 or newer,
+ * those the fine-tuned weights it loads carry (see {@link FragCastProcess#customModsArgs}). FragCast's
+ * {@code build-library} reads the peptide and charge columns (the charge is mandatory per row). A
+ * single call predicts RT, IM and MS2 at once and writes a DIA-NN-style spectral library as Parquet -
+ * 17 columns in the float/smallint schema the library prediction hands on unchanged, 19 double/int
+ * ones from a FragCast older than that - read back by name, either way, by
  * {@link readers.predictionreaders.ParquetSpeclibReader}.
  *
  * <p>{@code fast} selects FragCast's small/fast Spec model (its {@code --fast} flag,
@@ -123,9 +124,10 @@ public class FragCastModelCaller {
         //no --min-charge/--max-charge: every row of the list names its own charge, so FragCast
         //predicts exactly those precursors and the range would only be reported as overridden
 
-        //the modifications outside UniMod the user declared: without them FragCast finds no
-        //composition for such a mass and predicts its residue as if it were unmodified, in a library
-        //and in rescoring alike
+        //the modifications outside UniMod the user declared, when any. FragCast 0.11.0 or newer also
+        //registers those the fine-tuned weights it loads carry, so only a mass that neither names nor
+        //UniMod knows is predicted as an unmodified residue, its mass still counting for m/z, in a
+        //library and in rescoring alike
         command.addAll(FragCastProcess.customModsArgs());
         weights.appendFlags(command);
         FragCastProcess.appendLicense(command);

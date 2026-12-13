@@ -108,11 +108,17 @@ public class Constants implements ConstantsInterface {
     //';'-separated entries, each name@site,composition,loss_composition,mass (the loss may be blank).
     //Handed, trimmed and otherwise as it stands, to every FragCast call as --custom-mods: the library
     //prediction, rescoring and each fine-tune task, after MSBooster's own flags and before the user's
-    //options. FragCast resolves an inline [mass] against these entries first and its own UniMod table
-    //second, and featurizes a residue whose mass neither knows as unmodified, leaving its precursor
-    //out of fine-tuning. FragCast parses the string; MSBooster passes it on unread. The --custom-mods
-    //flag of transferlearn.FragCastPredictor and transferlearn.FragCastLocalWorkflow sets it and wins
-    //over this line; a rescoring run has no such flag and takes it from here. Empty passes nothing.
+    //options. FragCast resolves an inline [mass] against these entries first, those the weights it
+    //loads carry second and its own UniMod table last, and featurizes a residue whose mass none of
+    //them knows as unmodified, its mass still counting for m/z, leaving its precursor out of
+    //fine-tuning. A fine-tune is where they are needed: FragCast 0.11.0 or newer stores them in the
+    //model it exports (ONNX metadata, custom_mods) and registers them itself when it loads that
+    //model, so library prediction and rescoring with it need none here; a model an older FragCast
+    //fine-tuned carries none. FragCast parses the string; MSBooster passes it on unread. The
+    //--custom-mods flag of transferlearn.FragCastPredictor and transferlearn.FragCastLocalWorkflow
+    //sets it and wins over this line; a rescoring run has no such flag and takes it from here.
+    //FragPipe names them only for a fine-tune and for the server-side transferlearn.Predictor's own
+    //--custom-mods. Empty passes nothing.
     public static String FragCastCustomMods = "";
 
     //Custom FragCast weights used for prediction (--rt-onnx/--im-onnx/--spec-onnx). Empty = the

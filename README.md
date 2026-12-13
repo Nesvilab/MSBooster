@@ -221,12 +221,17 @@ entry with no name and a <code>name@site</code> defined twice with different val
 the prediction server read. Passed, trimmed, to every FragCast
 call - the library prediction, rescoring and each fine-tune - as <code>--custom-mods</code>, after
 MSBooster's own flags and before your own options. FragCast resolves a modification's mass against
-these entries first and its UniMod table second; a residue whose mass neither knows is predicted as if
-it were unmodified, and its precursors are left out of a fine-tune. FragCast reads the string, so what
-a composition may contain is FragCast's to say. The <code>--custom-mods</code> flag of
-<code>transferlearn.FragCastPredictor</code> and <code>transferlearn.FragCastLocalWorkflow</code> sets
-it and wins over this parameter; a rescoring run takes it from here. A <code>#</code> cannot be part
-of it, since it starts a comment in the parameter file. Empty by default, which passes nothing
+these entries first, those the models it loads carry second and its UniMod table last; a residue whose
+mass none of them knows is predicted as if it were unmodified, its mass still counting for m/z, and its
+precursors are left out of a fine-tune. A fine-tune is where the entries are needed: FragCast 0.11.0 or
+newer stores them in each model it exports (ONNX metadata, <code>custom_mods</code>) and registers them
+itself when it loads that model, so rescoring and library prediction with a fine-tuned model need none,
+and FragPipe hands them to FragCast for a fine-tune only. A model an older FragCast fine-tuned carries
+none, and still needs them. FragCast reads the string, so what a composition may contain is FragCast's
+to say. The <code>--custom-mods</code> flag of <code>transferlearn.FragCastPredictor</code> and
+<code>transferlearn.FragCastLocalWorkflow</code> sets it and wins over this parameter; a rescoring run
+takes it from here. A <code>#</code> cannot be part of it, since it starts a comment in the parameter
+file. Empty by default, which passes nothing
 </ul>
 </details>
 
@@ -302,9 +307,13 @@ separate run, given it as `FragCastModelZip`; FragPipe queues the two as the sep
 are. `--output-dir` chooses where the zip is written and `--basename` its stem; `--custom-mods` names modifications outside UniMod, in
 the format of FragPipe's Custom modifications field, so that FragCast resolves them instead of
 dropping the precursors carrying them. Every task is handed them as FragCast's own `--custom-mods`,
-and the flag wins over a `FragCastCustomMods` line in the parameter file. A rescoring run has no such
-flag: give it the same modifications as `FragCastCustomMods`, or the model that learned them is
-handed those residues as unmodified.
+and the flag wins over a `FragCastCustomMods` line in the parameter file. FragCast 0.11.0 or newer
+stores them in each model it exports and registers them again whenever it loads that model, so a
+rescoring run or a library predicted with the zip needs neither `FragCastCustomMods` nor
+`--custom-mods`: the model reads its own modifications. A model an older FragCast fine-tuned
+carries none, so a rescoring run with it, which has no `--custom-mods` flag, has to be given the
+same modifications as `FragCastCustomMods`, or the model that learned them is handed those
+residues as unmodified.
 
 MSBooster adds no hyperparameters of its own (see the caveats below). FragCast flags of your own go in
 `FragCastFineTuneCmdOpts`, for example `FragCastFineTuneCmdOpts = --epochs 20 --patience 5`. They are
@@ -365,7 +374,8 @@ that holds them.
 ### Predicting a library, locally
 
 Rescoring a search with the fine-tuned model needs nothing but `FragCastModelZip` in the parameter
-file, and `FragCastCustomMods` when the search has modifications outside UniMod. Predicting a whole
+file: a model FragCast 0.11.0 or newer fine-tuned carries the modifications outside UniMod it learned,
+so `FragCastCustomMods` is needed only with a model from an older FragCast. Predicting a whole
 spectral library from it is a separate entry point,
 `transferlearn.FragCastPredictor` - the local counterpart to the server-based
 `transferlearn.Predictor`, taking the same flags:
@@ -387,8 +397,14 @@ range, both ends included, whether its charge is the one the list names or one t
 gives it; a line says how many were left out. They need `--peptide-list-to-predict`: without it the
 precursors are the search's own. Both predictors expand the peptide list into precursors themselves,
 so the prediction server is sent every precursor with its charge. `--custom-mods` names modifications
-outside UniMod, in the format of FragPipe's Custom modifications field: FragCast is handed them as its
-own `--custom-mods`, and the flag wins over a `FragCastCustomMods` line in the parameter file.
+outside UniMod, in the format of FragPipe's Custom modifications field. `transferlearn.Predictor`
+needs it whenever the peptides carry one: MSBooster maps every mass before uploading, and stops on a
+mass it does not know. `transferlearn.FragCastPredictor` hands it to FragCast as its own
+`--custom-mods`, and the flag wins over a `FragCastCustomMods` line in the parameter file, but it is
+optional there: FragCast 0.11.0 or newer reads the modifications a fine-tuned `--model` learned from
+the model itself, and without it the pretrained weights predict a mass outside UniMod as unmodified,
+its mass still counting for m/z. FragPipe passes it to `transferlearn.Predictor` and to fine-tuning
+only.
 
 FragCast flags of your own go in `FragCastLibraryCmdOpts` - `--max-memory` or `--write-chunk-size`
 to bound the memory a large library takes, say, or `--no-im` for data without ion mobility. They are

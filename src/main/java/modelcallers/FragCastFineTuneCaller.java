@@ -40,7 +40,8 @@ import java.util.List;
  * precursors of the library to leave out when {@link Constants#FragCastMinSiteProb} asks for it
  * ({@link #trainingFilterOpts}), the
  * modifications outside UniMod when {@link Constants#FragCastCustomMods} declares any, without which
- * FragCast leaves out every precursor carrying one, and, when {@link Constants#FragCastLicense} is
+ * FragCast leaves out every precursor carrying one, unless the weights it starts from carry it (see
+ * {@link FragCastProcess#customModsArgs}), and, when {@link Constants#FragCastLicense} is
  * set, the license file of a commercial FragCast, and leaves
  * every hyperparameter - including how much of the library to hold out - to FragCast's own per-task
  * defaults. A user who wants another value passes FragCast's own flag through
@@ -146,7 +147,8 @@ public class FragCastFineTuneCaller {
         command.add(Constants.decoyPrefix);
         command.addAll(trainingFilterOpts());
         //a training precursor carrying a mass FragCast cannot resolve is left out of the task, so a
-        //label outside UniMod is learned only when its composition is declared here
+        //label outside UniMod is learned only when its composition is declared here or the weights
+        //the task starts from carry it
         command.addAll(FragCastProcess.customModsArgs());
         FragCastProcess.appendLicense(command);
         command.addAll(cmdOpts());

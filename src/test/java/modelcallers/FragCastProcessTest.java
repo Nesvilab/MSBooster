@@ -68,8 +68,9 @@ public class FragCastProcessTest {
     }
 
     // A --custom-mods FragCast refused stops library prediction and rescoring at once. FragCast's line
-    // names the entry it could not read, but not where the string came from: MSBooster's parameter,
-    // which FragPipe fills from a field the person may have set on another tab.
+    // names the entry it could not read, but not where the string came from: MSBooster's parameter, or
+    // the --custom-mods flag that overrides it. FragPipe hands neither step its custom modifications,
+    // so the message does not send the person to FragPipe's field.
     @Test
     public void aRefusedCustomModsSaysWhereTheStringComesFrom() {
         String d = result(1, "[INFO] FragCast v0.7.0",
@@ -77,7 +78,8 @@ public class FragCastProcessTest {
                         + "symbol at '2H(6)N(7)O(3)S(1)'").diagnosis();
 
         assertTrue(d.contains("custom mod 'BiotinTagH@C'"), "FragCast's own reason is the useful part: " + d);
-        assertTrue(d.contains("FragCastCustomMods") && d.contains("Custom modifications field"), d);
+        assertTrue(d.contains("FragCastCustomMods"), d);
+        assertTrue(!d.contains("FragPipe"), "FragPipe hands these two steps no custom mods: " + d);
         assertEquals("", result(1, "error: --meta: no such file").diagnosis(),
                 "another fatal error is not the custom modifications");
     }

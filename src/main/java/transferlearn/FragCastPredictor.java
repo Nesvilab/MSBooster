@@ -208,8 +208,13 @@ public class FragCastPredictor {
                 case "--custom-mods":
                     //What reaches FragCast is the string itself, as its own --custom-mods
                     //(FragCastProcess.customModsArgs): FragCast resolves a peptide's delta masses
-                    //against its UniMod table and those entries alone, and a mass in neither is
-                    //predicted as an unmodified residue. It is handed on as a command-line override
+                    //against those entries, then the ones a fine-tuned --model carries, then its
+                    //UniMod table, and a mass in none of them is predicted as an unmodified residue,
+                    //its mass still counting for m/z. FragCast 0.11.0 or newer stores a fine-tune's
+                    //custom mods in the model it exports and registers them itself, so the flag is
+                    //optional here, and FragPipe passes it only to the server-side Predictor, which
+                    //maps every mass before uploading; a model an older FragCast fine-tuned is the
+                    //one that still needs it here. The string is handed on as a command-line override
                     //of FragCastCustomMods, like everything else this command line names, since the
                     //parameter file is applied after this loop (see createInputFiles). The mod
                     //tables are rebuilt as well, as the server-side Predictor rebuilds them, for
@@ -518,10 +523,10 @@ public class FragCastPredictor {
     /**
      * Name the custom modifications whenever {@code --custom-mods} was given, as
      * {@code --FragCastCustomMods}, so they outrank the parameter file's line - FragPipe names them
-     * on the command line, and the file it writes may well carry an empty one. Unlike a bundle, a
-     * given value is passed even when it is empty: the flag was given, and it says there are none.
-     * When it was not given, nothing is added and the file's value stands, which is how a run
-     * without the flag can still hand FragCast custom mods. FragCast is the one that parses the
+     * on a fine-tune's command line, and the file it writes may well carry an empty one. Unlike a
+     * bundle, a given value is passed even when it is empty: the flag was given, and it says there
+     * are none. When it was not given, nothing is added and the file's value stands, which is how a
+     * run without the flag can still hand FragCast custom mods. FragCast is the one that parses the
      * string, so it is passed exactly as it came. {@link FragCastLocalWorkflow} names them the same
      * way.
      */

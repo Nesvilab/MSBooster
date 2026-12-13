@@ -71,9 +71,11 @@ fragCastMinFragSize = 2                          # build-library: minimum fragme
 # (the loss may be blank), e.g. BiotinTagL@C,C(21)H(33)N(7)O(3)S(1),,463.23657.
 # Passed to every FragCast call - library prediction, rescoring and each
 # fine-tune - as --custom-mods; without them FragCast predicts a residue whose
-# mass it cannot resolve as unmodified. FragCast reads the string. The
-# --custom-mods flag of FragCastPredictor and FragCastLocalWorkflow wins over
-# this line. A # cannot be part of it.
+# mass it cannot resolve as unmodified. A fine-tune needs them: FragCast 0.11.0
+# or newer stores them in the model it exports and reads them back itself, so
+# rescoring and library prediction with that model need none. FragCast reads
+# the string. The --custom-mods flag of FragCastPredictor and
+# FragCastLocalWorkflow wins over this line. A # cannot be part of it.
 FragCastCustomMods =
 DiaNN = null                                     # path to the DIA-NN executable (only when spectraModel/rtModel/imModel = DIA-NN)
 

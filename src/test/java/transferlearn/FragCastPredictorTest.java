@@ -439,11 +439,12 @@ public class FragCastPredictorTest {
     static final String BIOTIN_LABELS = "BiotinTagL@C,C(21)H(33)N(7)O(3)S(1),,463.23657;" +
             "BiotinTagH@C,C(21)H(27)2H(6)N(7)O(3)S(1),,469.27423";
 
-    // FragPipe names its custom mods with --custom-mods and writes a parameter file of its own, whose
-    // FragCastCustomMods line may be empty or say something else. That file is applied after this
-    // command line is read, so the flag is handed on as an override to survive it - on both paths, the
-    // pin path's MainClass run included, after which the library is predicted from what that run
-    // left in Constants.
+    // A caller that names custom mods with --custom-mods (FragPipe does, for a fine-tune through
+    // FragCastLocalWorkflow, which shares this override) may also write a parameter file of its own,
+    // whose FragCastCustomMods line may be empty or say something else. That file is applied after
+    // this command line is read, so the flag is handed on as an override to survive it - on both
+    // paths, the pin path's MainClass run included, after which the library is predicted from what
+    // that run left in Constants.
     @Test
     public void theCustomModsFlagOutranksTheParameterFileOnBothPaths() throws Exception {
         String outputDirectory = "outputDirectory = " + tmp.toAbsolutePath().toString().replace("\\", "/");

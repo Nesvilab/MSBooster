@@ -124,9 +124,13 @@ public class FragCastLocalWorkflow {
                 case "--custom-mods":
                     //What reaches FragCast is the string itself, as the --custom-mods of every task
                     //(FragCastProcess.customModsArgs): FragCast resolves the library's delta masses
-                    //against its UniMod table and those entries alone, and drops a precursor whose
-                    //mass is in neither from the training library rather than learning from it. It
-                    //is handed on as a command-line override of FragCastCustomMods, since the
+                    //against those entries, then the ones the weights it starts from carry, then its
+                    //UniMod table, and drops a precursor whose mass is in none of them from the
+                    //training library rather than learning from it. This is where custom mods enter
+                    //a model: FragCast 0.11.0 or newer stores them in each model it exports (ONNX
+                    //metadata, custom_mods) and registers them itself whenever it loads that model,
+                    //so rescoring and library prediction with the bundle need no --custom-mods. The
+                    //string is handed on as a command-line override of FragCastCustomMods, since the
                     //parameter file is applied after this loop (see fineTuneOnLibrary). The mod
                     //tables are rebuilt as well, as the server-side Trainer rebuilds them, for
                     //MSBooster's own notations of a modified peptide.

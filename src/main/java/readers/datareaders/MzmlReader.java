@@ -38,6 +38,7 @@ import umich.ms.datatypes.scancollection.impl.ScanCollectionDefault;
 import umich.ms.fileio.exceptions.FileParsingException;
 import umich.ms.fileio.filetypes.mzml.MZMLFile;
 import umontreal.ssj.probdist.EmpiricalDist;
+import utils.FatalException;
 import utils.Multithreader;
 import utils.StatMethods;
 
@@ -52,6 +53,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 import static allconstants.Constants.minLinearRegressionSize;
@@ -95,9 +97,19 @@ public class MzmlReader {
         return massOffsetGroups.computeIfAbsent(mass, MassOffsetGroup::of);
     }
 
+    //an MGF file not read yet: MgfFileReader reads it whole when its spectra are first needed (loadMgf)
+    private boolean mgfPending = false;
+    //why reading the MGF file failed, thrown again to later callers rather than reading the file once more
+    private FatalException mgfFailure;
+
+    /** Reads an mzML file, or an MGF file, whose scans stay null. */
     public MzmlReader(String filename) throws FileParsingException, ExecutionException, InterruptedException {
         Path path = Paths.get(filename);
         pathStr = path.toString();
+        if (pathStr.toLowerCase(Locale.ROOT).endsWith(".mgf")) {
+            mgfPending = true;
+            return;
+        }
         MZMLFile source = new MZMLFile(pathStr);
         source.setExcludeEmptyScans(true);
 
@@ -188,8 +200,37 @@ public class MzmlReader {
 //        }
 //    }
 
+    /**
+     * Reads a pending MGF file into scanNumberObjects, on a pool of its own, since the caller may be a task on the
+     * run's pool.
+     */
+    private synchronized void loadMgf() {
+        if (mgfFailure != null) {
+            throw mgfFailure;
+        }
+        if (!mgfPending) {
+            return;
+        }
+        ExecutorService pool = Executors.newFixedThreadPool(Math.max(1, Constants.numThreads));
+        try {
+            MgfFileReader mgf = new MgfFileReader(pathStr, true, pool, "");
+            scanNumberObjects.putAll(mgf.scanNumberObjects);
+            mgf.clear();
+        } catch (FatalException e) {
+            mgfFailure = e;
+            throw e;
+        } finally {
+            pool.shutdown();
+        }
+        mgfPending = false;
+    }
+
     public void createScanNumObjects(ExecutorService executorService)
             throws FileParsingException, ExecutionException, InterruptedException {
+        if (scans == null) { //an MGF file, which MgfFileReader reads whole
+            loadMgf();
+            return;
+        }
         scans.loadData(LCMSDataSubset.MS2_WITH_SPECTRA);
         Multithreader mt = new Multithreader(scans.getMapNum2scan().size(), Constants.numThreads);
         futureList.clear();
@@ -219,6 +260,14 @@ public class MzmlReader {
 
     public MzmlScanNumber getScanNumObject(int scanNum) throws FileParsingException {
         MzmlScanNumber msn = scanNumberObjects.get(scanNum);
+        if (msn == null && scans == null) { //an MGF file, which MgfFileReader reads whole
+            loadMgf();
+            msn = scanNumberObjects.get(scanNum);
+            if (msn == null) {
+                throw new FatalException(new File(pathStr).getName() + " has no spectrum numbered " + scanNum
+                        + ", which the pin names as a ScanNr");
+            }
+        }
         if (msn == null) {
             //load scan if not there
             LCMSDataSubset subset = new LCMSDataSubset(scanNum, scanNum + 1,
@@ -232,10 +281,14 @@ public class MzmlReader {
     }
 
     public NavigableSet<Integer> getScanNums() {
+        loadMgf();
         return scanNumberObjects.keySet();
     }
 
     public void detectMassSpecType() {
+        if (scans == null) { //an MGF file, which has no filter string
+            return;
+        }
         IScan scan = scans.getScanByNum(getScanNums().first());
         if ((!Constants.hasITMS) && (scan.getFilterString() != null)) {
             if (scan.getFilterString().contains("ITMS")) {

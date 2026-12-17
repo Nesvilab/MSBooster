@@ -98,6 +98,9 @@ public class MzmlScanNumber {
         sortArrays(this.expMZs, this.expIntensities);
         this.RT = RT;
         this.IM = IM;
+        //an MGF spectrum names no scan window, so no predicted fragment is left out for falling outside one
+        this.ms2LowerLimit = 0d;
+        this.ms2UpperLimit = Double.MAX_VALUE;
     }
 
     public static void sortArrays(float[] eMZs, float[] eIntensities) {

@@ -198,6 +198,8 @@ public class PinMzmlMatcher {
                     PinReader pin = new PinReader(pinFiles[j].getCanonicalPath());
                     if (pin.next(true)) {
                         mzml.getScanNumObject(pin.getScanNum());
+                    } else if (mzml.scans == null) { //empty pin, MGF file
+                        mzml.getScanNums();
                     } else { //empty pin
                         mzml.scans.loadData(LCMSDataSubset.STRUCTURE_ONLY);
                         IScan iscan = mzml.scans.getNextScanAtMsLevel(0, 2);

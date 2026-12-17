@@ -38,6 +38,9 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import utils.FatalException;
 
 //TODO separate instances for when it functions like mzml vs prediction library
 public class MgfFileReader implements LibraryPredictionMapper {
@@ -73,6 +76,19 @@ public class MgfFileReader implements LibraryPredictionMapper {
             addInt++;
         }
         return addInt;
+    }
+
+    //whether the line at startInt starts with prefix, which is ASCII
+    private static boolean startsWith(byte[] myData, int startInt, String prefix) {
+        if (startInt + prefix.length() > myData.length) {
+            return false;
+        }
+        for (int i = 0; i < prefix.length(); i++) {
+            if (myData[startInt + i] != prefix.charAt(i)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     //this version for uncalibrated mgf acting as mzml
@@ -198,6 +214,9 @@ public class MgfFileReader implements LibraryPredictionMapper {
                     int[] finalChunks = chunks;
                     futureList.add(executorService.submit(() -> {
                         int scanNum = 0;
+                        //a chunk after the first starts past the BEGIN IONS of its first entry
+                        boolean inEntry = finalI != 0 && finalChunks[finalI] < finalChunks[finalI + 1];
+                        boolean titled = false; //the open entry has had its TITLE
                         StringBuilder sb = new StringBuilder();
                         float RT = 0;
                         float IM = 0;
@@ -213,28 +232,27 @@ public class MgfFileReader implements LibraryPredictionMapper {
                         while (start < end - 11) {
                             switch (finalData[start]) {
                                 case 'T': //TITLE
+                                    if (!startsWith(finalData, start, "TITLE=")) { //Mascot's TOL, TOLU, TAXONOMY
+                                        start += returnAdd('\n', finalData, start) + 1;
+                                        break;
+                                    }
                                     start += 6;
-                                    line = returnString('\n', finalData, start);
+                                    int titleLength = returnAdd('\n', finalData, start);
+                                    line = new String(finalData, start, titleLength);
                                     sb.append(line).append("|");
 
-                                    //timstof
-                                    if (line.contains("Cmpd")) {
-                                        String[] dotSplit = line.split(",");
-                                        scanNum = Integer.parseInt(dotSplit[0].split(" ")[1]);
-
-                                        //read in 1/K0
-                                        for (String s : dotSplit) {
-                                            if (s.startsWith("1/K0")) {
-                                                IM = Float.parseFloat(s.split("=")[1]);
+                                    if (createScanNumObjects) { //an experimental spectrum, numbered as MSFragger numbers it
+                                        scanNum = scanNumber(file, line);
+                                        titled = true;
+                                        String title = line.trim();
+                                        if (title.startsWith("Cmpd ")) { //timsTOF
+                                            Matcher im = IM_IN_TITLE.matcher(title);
+                                            if (im.find()) {
+                                                IM = Float.parseFloat(im.group(1));
                                             }
                                         }
-                                    } else {
-                                        String[] dotSplit = line.split("\\.");
-                                        try { //for create scan num obj
-                                            scanNum = Integer.parseInt(dotSplit[dotSplit.length - 2]);
-                                        } catch (Exception ignored) { }
                                     }
-                                    start += line.length() + 1;
+                                    start += titleLength + 1;
                                     break;
                                 case 'C': //CHARGE
                                     if (finalData[start + 1] == 'H') {
@@ -246,8 +264,7 @@ public class MgfFileReader implements LibraryPredictionMapper {
                                     sb.append(charge);
                                     start += returnAdd('\n', finalData, start) + 1;
                                     break;
-                                case 'P': //PEPMASS or PEPTIDE
-                                    start += 8;
+                                case 'P': //PEPMASS or PEPTIDE, or Mascot's PFA, none of which is read
                                     start += returnAdd('\n', finalData, start) + 1;
                                     break;
                                 case 'R': //RTINSECONDS
@@ -267,7 +284,12 @@ public class MgfFileReader implements LibraryPredictionMapper {
                                     start += line.length() + 1;
                                     break;
                                 case 'E': // END IONS
+                                    if (!startsWith(finalData, start, "END IONS")) { //Mascot's ERRORTOLERANT
+                                        start += returnAdd('\n', finalData, start) + 1;
+                                        break;
+                                    }
                                     start += 9;
+                                    inEntry = false;
                                     //do create scanNumObj
                                     float[] mzArray = new float[mzs.size()];
                                     for (int h = 0; h < mzs.size(); h++) {
@@ -286,6 +308,10 @@ public class MgfFileReader implements LibraryPredictionMapper {
                                         isotopeArray[h] = isotopes.get(h);
                                     }
                                     if (createScanNumObjects) { //act as mzml
+                                        if (!titled) {
+                                            throw untitled(file);
+                                        }
+                                        titled = false;
                                         if (! scanNumberObjects.containsKey(scanNum)) {
                                             Integer[] indices = new Integer[mzArray.length];
                                             for (int j = 0; j < mzArray.length; j++) {
@@ -331,6 +357,7 @@ public class MgfFileReader implements LibraryPredictionMapper {
                                     break;
                                 case 'B': // BEGIN IONS
                                     start += 11;
+                                    inEntry = true;
                                     break;
                                 case '1': // 1/K0
                                     if (finalData[start + 1] == '/') {
@@ -418,7 +445,12 @@ public class MgfFileReader implements LibraryPredictionMapper {
                             isotopeArray[h] = isotopes.get(h);
                         }
                         if (createScanNumObjects) { //act as mzml
-                            if (! scanNumberObjects.containsKey(scanNum)) {
+                            //the file's last entry, whose END IONS the loop stops short of. There is none when
+                            //the loop closed the chunk's last entry, or the file holds no entry
+                            if (inEntry && !titled) {
+                                throw untitled(file);
+                            }
+                            if (inEntry && ! scanNumberObjects.containsKey(scanNum)) {
                                 Integer[] indices = new Integer[mzArray.length];
                                 for (int j = 0; j < mzArray.length; j++) {
                                     indices[j] = j;
@@ -461,15 +493,60 @@ public class MgfFileReader implements LibraryPredictionMapper {
                         isotopes.clear();
                     }));
                 }
-                for (Future future : futureList) {
-                    future.get();
+                try {
+                    for (Future future : futureList) {
+                        future.get();
+                    }
+                } finally {
+                    Constants.numThreads = ogNumThreads;
                 }
-                Constants.numThreads = ogNumThreads;
             }
         } catch (Exception e) {
+            FatalException fatal = FatalException.in(e);
+            if (fatal != null) {
+                throw fatal;
+            }
             e.printStackTrace();
             System.exit(1);
         }
+    }
+
+    private static final Pattern CMPD_NUMBER = Pattern.compile("Cmpd[ \t]+([0-9]+)");
+    private static final Pattern IM_IN_TITLE = Pattern.compile("1/K0=([0-9.]+)");
+
+    /**
+     * The scan number of an MGF spectrum, read from its TITLE as MSFragger's MGFReader reads it, so that it is the
+     * ScanNr MSFragger wrote into the pin: N of a title that starts with "Cmpd N" (Bruker), else the third
+     * '.'-separated field of a title with more than three (run.scan.scan.charge, as ProteoWizard writes it, also with
+     * the File:"..." NativeID:"..." it may append).
+     *
+     * @throws FatalException naming the file and the title when the title holds no such number, on which MSFragger
+     *                        stops too
+     */
+    public static int scanNumber(String file, String title) {
+        String t = title.trim();
+        try {
+            if (t.startsWith("Cmpd ")) {
+                Matcher m = CMPD_NUMBER.matcher(t);
+                if (m.find()) {
+                    return Integer.parseInt(m.group(1));
+                }
+            } else {
+                String[] fields = t.split("\\.");
+                if (fields.length > 3) {
+                    return Integer.parseInt(fields[2]);
+                }
+            }
+        } catch (NumberFormatException ignored) {
+        }
+        throw new FatalException("No scan number in the TITLE '" + t + "' of " + new File(file).getName()
+                + ". MSFragger numbers an MGF spectrum by N in a TITLE that starts with 'Cmpd N', else by the third "
+                + "'.'-separated field of the TITLE (run.scan.scan.charge)");
+    }
+
+    private static FatalException untitled(String file) {
+        return new FatalException(new File(file).getName() + " has a spectrum without a TITLE line. MSFragger "
+                + "numbers an MGF spectrum by its TITLE");
     }
 
     public PredictionEntryHashMap getPreds() {

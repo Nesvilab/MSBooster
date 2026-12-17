@@ -56,6 +56,10 @@ MSBooster is equipped to handle multiple input file formats and models:
 | .mzML |
 | .mgf |
 
+An MGF spectrum is numbered as MSFragger numbers it, so that it matches the pin's ScanNr: by N in a TITLE that
+starts with `Cmpd N` (Bruker), else by the third `.`-separated field of the TITLE (`run.scan.scan.charge`, as
+ProteoWizard writes it); a spectrum whose TITLE holds neither stops the run with an error.
+
 | PSM file |
 | --- |
 | .pin |

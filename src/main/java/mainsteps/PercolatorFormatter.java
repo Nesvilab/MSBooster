@@ -22,7 +22,6 @@ import figures.*;
 import java.util.function.DoubleUnaryOperator;
 import predictions.PredictionEntry;
 import predictions.PredictionEntryHashMap;
-import readers.MgfFileReader;
 import readers.datareaders.MzmlReader;
 import readers.datareaders.PinReader;
 import readers.predictionreaders.LibraryPredictionMapper;
@@ -160,17 +159,12 @@ public class PercolatorFormatter {
             for (int i = 0; i < pinFiles.length; i++) {
                 String newOutfile = pinFiles[i].getAbsolutePath().replaceAll("\\.pin$", "_" + outfile + ".pin");
 
-                //load mzml file
+                //load mzml or mgf file
                 MzmlReader mzml;
-                if (mzmlFiles[i].getName().substring( mzmlFiles[i].getName().length() - 3).equalsIgnoreCase("mgf")) {
-                    mzml = new MzmlReader(new MgfFileReader(mzmlFiles[i].getCanonicalPath(),
-                            true, executorService, ""));
+                if (mzmlReaders[i] == null) {
+                    mzml = new MzmlReader(mzmlFiles[i].getCanonicalPath());
                 } else {
-                    if (mzmlReaders[i] == null) {
-                        mzml = new MzmlReader(mzmlFiles[i].getCanonicalPath());
-                    } else {
-                        mzml = mzmlReaders[i];
-                    }
+                    mzml = mzmlReaders[i];
                 }
 
                 //load pin file, which already includes all ranks
@@ -468,7 +462,7 @@ public class PercolatorFormatter {
             allPreds = null;
         } catch (Exception e) {
             executorService.shutdown();
-            e.printStackTrace();
+            MainClass.printFatal(e);
             System.exit(1);
         }
 

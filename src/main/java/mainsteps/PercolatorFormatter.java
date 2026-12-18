@@ -212,8 +212,7 @@ public class PercolatorFormatter {
                         //save curve for final plot
                         for (Map.Entry<String, List<Float>[]> entry : cf.curves.entrySet()) {
                             TreeMap<String, List<Float>[]> newMap = new TreeMap<>();
-                            String name = new File(mzml.pathStr).getName();
-                            name = name.substring(0, name.length() - 5);
+                            String name = runName(mzml.pathStr);
                             newMap.put(name, entry.getValue());
 
                             TreeMap<String, List<Float>[]> totalMap;
@@ -245,14 +244,14 @@ public class PercolatorFormatter {
                             }
                             absDeltaRT[0] = entry.getValue()[0];
 
-                            String mzmlname = new File(mzml.pathStr).getName();
+                            String mzmlname = runName(mzml.pathStr);
                             if (absDeltaRTs.containsKey(entry.getKey())) {
                                 HashMap<String, double[][]> oldMap = absDeltaRTs.get(entry.getKey());
-                                oldMap.put(mzmlname.substring(0, mzmlname.length() - 5), absDeltaRT);
+                                oldMap.put(mzmlname, absDeltaRT);
                                 absDeltaRTs.put(entry.getKey(), oldMap);
                             } else {
                                 HashMap<String, double[][]> newMap = new HashMap<>();
-                                newMap.put(mzmlname.substring(0, mzmlname.length() - 5), absDeltaRT);
+                                newMap.put(mzmlname, absDeltaRT);
                                 absDeltaRTs.put(entry.getKey(), newMap);
                             }
                         }
@@ -429,12 +428,10 @@ public class PercolatorFormatter {
                 FeatureCalculator fc = new FeatureCalculator(pin, featuresList, mzml);
                 fc.calculate(executorService);
                 if (!fc.ms2Scores.isEmpty()) {
-                    String name = new File(mzml.pathStr).getName();
-                    ms2ScoreDescriptors.put(name.substring(0, name.length() - 5), fc.ms2Scores);
+                    ms2ScoreDescriptors.put(runName(mzml.pathStr), fc.ms2Scores);
                 }
                 if (!fc.rtScores.isEmpty()) {
-                    String name = new File(mzml.pathStr).getName();
-                    deltaRTScoreDescriptors.put(name.substring(0, name.length() - 5), fc.rtScores);
+                    deltaRTScoreDescriptors.put(runName(mzml.pathStr), fc.rtScores);
                 }
 
                 PinWriter pw = new PinWriter(newOutfile, pin, featuresList, mzml);
@@ -518,5 +515,14 @@ public class PercolatorFormatter {
      */
     static String rescoredLine(String pinName, int k, int n, int psms) {
         return "Rescored " + pinName + " (" + k + " of " + n + "): " + psms + (psms == 1 ? " PSM" : " PSMs");
+    }
+
+    /**
+     * The name of a spectrum file without its extension, .mzML or .mgf, which names the run in the cumulative plots.
+     */
+    static String runName(String spectrumFile) {
+        String name = new File(spectrumFile).getName();
+        int dot = name.lastIndexOf('.');
+        return dot > 0 ? name.substring(0, dot) : name;
     }
 }

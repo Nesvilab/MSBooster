@@ -22,9 +22,14 @@ import static peptideptmformatting.PTMhandler.tmtMasses;
 import static utils.Print.printError;
 
 public class ParameterUtils {
+    /** The jar's file name, as the Maven build names it: MSBooster-<version>.jar. */
+    static String jarName() {
+        return "MSBooster-" + Constants.versionNumber.replaceFirst("^MSBooster v", "") + ".jar";
+    }
+
     static void printHelpMessage() {
-        System.out.println("Usage: java -jar MSBooster-1.2.57.jar [flags]");
-        System.out.println("Usage: java -jar MSBooster-1.2.57.jar --paramsList {*.txt}");
+        System.out.println("Usage: java -jar " + jarName() + " [flags]");
+        System.out.println("Usage: java -jar " + jarName() + " --paramsList {*.txt}");
         System.out.println("A tool for annotating PSM pin files with deep learning-based features. " +
                 "This has been tested on MSFragger pin files and may generalize to pin files from any tool," +
                 " although this has not been specifically tested. ");
@@ -38,11 +43,17 @@ public class ParameterUtils {
 
     public static void processCommandLineInputs(String[] args, HashMap<String, String> params) throws IOException {
         for (int i = 0; i < args.length; i++) {
+            if (!args[i].startsWith("--")) {
+                throw new FatalException("Expected a parameter name starting with --, not '" + args[i] + "'");
+            }
             String key = args[i].substring(2); //remove --
             if (key.equals("help")) { //help message
                 printHelpMessage();
             }
             i++;
+            if (i >= args.length) {
+                throw new FatalException("--" + key + " needs a value");
+            }
             StringBuilder sb = new StringBuilder(args[i]);
             if (i + 1 >= args.length) {
                 params.put(key, sb.toString());

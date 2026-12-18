@@ -16,6 +16,7 @@ package allconstants;
 
 import readers.datareaders.FastaReader;
 import utils.CaseInsensitiveHashSet;
+import utils.FatalException;
 import utils.MyFileUtils;
 
 import java.io.File;
@@ -416,6 +417,10 @@ public class Constants implements ConstantsInterface {
     public void updateOutputDirectory() {
         if (requirePinMzml) {
             if (outputDirectory == null) {
+                //the output goes beside the pin files when no outputDirectory is given
+                if (pinPepXMLDirectory == null) {
+                    throw new FatalException("pinPepXMLDirectory must be provided");
+                }
                 String[] pinFiles = pinPepXMLDirectory.split(" ");
                 String output;
                 if (pinFiles.length == 1) {

@@ -168,6 +168,25 @@ class MainClassExitTest {
                 + "so it has nothing to predict. Choose another model");
     }
 
+    @Test
+    void noArgumentsEndTheRunWithStatus1() throws Exception {
+        runWith().assertEndedWith("No parameters given. Run java -jar MSBooster-");
+    }
+
+    @Test
+    void anArgumentThatIsNotAParameterEndsTheRunWithStatus1() throws Exception {
+        runWith("--paramsList").assertEndedWith("--paramsList needs a value");
+        runWith("msbooster_params.txt").assertEndedWith(
+                "Expected a parameter name starting with --, not 'msbooster_params.txt'");
+    }
+
+    @Test
+    void noPinFilesEndTheRunWithStatus1() throws Exception {
+        Path paramsFile = dir.resolve("msbooster_params.txt");
+        Files.writeString(paramsFile, "mzmlDirectory = " + dir.resolve("run.mzML") + "\n", StandardCharsets.UTF_8);
+        runWith("--paramsList", paramsFile.toString()).assertEndedWith("pinPepXMLDirectory must be provided");
+    }
+
     private record Run(int status, String out) {
         //exit status 1, the reason as the one error line, and no stack trace
         void assertEndedWith(String reason) {
@@ -210,12 +229,18 @@ class MainClassExitTest {
         lines.addAll(List.of(params)); //a later line sets a parameter again
         Path paramsFile = dir.resolve("msbooster_params.txt");
         Files.write(paramsFile, lines, StandardCharsets.UTF_8);
+        return runWith("--paramsList", paramsFile.toString());
+    }
 
+    //runs MSBooster in a JVM of its own, in dir, with these arguments
+    private Run runWith(String... args) throws Exception {
         String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
         Path java = Path.of(System.getProperty("java.home"), "bin", "java");
         Path out = dir.resolve("stdout.txt");
-        Process process = new ProcessBuilder(java.toString(), "-Djava.awt.headless=true", "-cp", classpath,
-                MainClass.class.getName(), "--paramsList", paramsFile.toString())
+        List<String> command = new ArrayList<>(List.of(java.toString(), "-Djava.awt.headless=true", "-cp", classpath,
+                MainClass.class.getName()));
+        command.addAll(List.of(args));
+        Process process = new ProcessBuilder(command)
                 .directory(dir.toFile())
                 .redirectErrorStream(true)
                 .redirectOutput(out.toFile())

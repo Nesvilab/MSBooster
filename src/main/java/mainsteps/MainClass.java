@@ -65,6 +65,11 @@ public class MainClass {
             HashMap<String, String> params = new HashMap<>();
 
             //accept command line inputs
+            if (args.length == 0) {
+                throw new FatalException("No parameters given. Run java -jar " + ParameterUtils.jarName()
+                        + " --paramsList <file>, or give each parameter as --<name> <value>; --help writes an "
+                        + "example parameter file");
+            }
             processCommandLineInputs(args, params);
 
             //read in MSFragger parameters

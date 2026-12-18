@@ -247,129 +247,163 @@ public class MgfFileReader implements LibraryPredictionMapper {
                                     break;
                                 }
                             }
-                            switch (finalData[start]) {
-                                case 'T': //TITLE
-                                    if (!startsWith(finalData, start, "TITLE=")) { //Mascot's TOL, TOLU, TAXONOMY
-                                        start += returnAdd('\n', finalData, start) + 1;
-                                        break;
-                                    }
-                                    start += 6;
-                                    int titleLength = returnAdd('\n', finalData, start);
-                                    line = new String(finalData, start, titleLength);
-                                    sb.append(line).append("|");
+                            int lineStart = start;
+                            try {
+                                switch (finalData[start]) {
+                                    case 'T': //TITLE
+                                        if (!startsWith(finalData, start, "TITLE=")) { //Mascot's TOL, TOLU, TAXONOMY
+                                            start += returnAdd('\n', finalData, start) + 1;
+                                            break;
+                                        }
+                                        start += 6;
+                                        int titleLength = returnAdd('\n', finalData, start);
+                                        line = new String(finalData, start, titleLength);
+                                        sb.append(line).append("|");
 
-                                    if (createScanNumObjects) { //an experimental spectrum, numbered at its END IONS
-                                        title = line.trim();
-                                        if (title.startsWith("Cmpd ")) { //timsTOF
-                                            Matcher im = IM_IN_TITLE.matcher(title);
-                                            if (im.find()) {
-                                                IM = Float.parseFloat(im.group(1));
+                                        if (createScanNumObjects) { //an experimental spectrum, numbered at its END IONS
+                                            title = line.trim();
+                                            if (title.startsWith("Cmpd ")) { //timsTOF
+                                                Matcher im = IM_IN_TITLE.matcher(title);
+                                                if (im.find()) {
+                                                    IM = Float.parseFloat(im.group(1));
+                                                }
                                             }
                                         }
-                                    }
-                                    start += titleLength + 1;
-                                    break;
-                                case 'C': //CHARGE
-                                    if (finalData[start + 1] == 'H') {
-                                        start += 7;
-                                    }
-                                    charge = returnString('\n', finalData, start);
-                                    charge = charge.replace("+", "");
-                                    charge = charge.replace("-", "");
-                                    sb.append(charge);
-                                    start += returnAdd('\n', finalData, start) + 1;
-                                    break;
-                                case 'P': //PEPMASS or PEPTIDE, or Mascot's PFA, none of which is read
-                                    start += returnAdd('\n', finalData, start) + 1;
-                                    break;
-                                case 'R': //RTINSECONDS
-                                    if (finalData[start + 1] == 'T') {
-                                        if (finalData[start + 4] == 'S') {
-                                            start += 12;
-                                            line = returnString('\n', finalData, start);
-                                            RT = Float.parseFloat(line) / 60;
-                                        } else {
-                                            start += 3;
-                                            line = returnString('\n', finalData, start);
-                                            RT = Float.parseFloat(line);
+                                        start += titleLength + 1;
+                                        break;
+                                    case 'C': //CHARGE
+                                        if (finalData[start + 1] == 'H') {
+                                            start += 7;
                                         }
-                                    }
-                                    //by bytes, as a line's decoded length is shorter than its bytes for non-ASCII text
-                                    start += returnAdd('\n', finalData, start) + 1;
-                                    break;
-                                case 'E': // END IONS
-                                    if (!startsWith(finalData, start, "END IONS")) { //Mascot's ERRORTOLERANT
+                                        charge = returnString('\n', finalData, start);
+                                        charge = charge.replace("+", "");
+                                        charge = charge.replace("-", "");
+                                        sb.append(charge);
                                         start += returnAdd('\n', finalData, start) + 1;
                                         break;
-                                    }
-                                    start += 9;
-                                    inEntry = false;
-                                    //do create scanNumObj
-                                    float[] mzArray = new float[mzs.size()];
-                                    for (int h = 0; h < mzs.size(); h++) {
-                                        mzArray[h] = mzs.get(h);
-                                    }
-                                    float[] intArray = new float[intensities.size()];
-                                    for (int h = 0; h < intensities.size(); h++) {
-                                        intArray[h] = intensities.get(h);
-                                    }
-                                    String[] fragmentArray = new String[fragmentIonTypes.size()];
-                                    for (int h = 0; h < fragmentIonTypes.size(); h++) {
-                                        fragmentArray[h] = fragmentIonTypes.get(h);
-                                    }
-                                    int[] isotopeArray = new int[isotopes.size()];
-                                    for (int h = 0; h < isotopes.size(); h++) {
-                                        isotopeArray[h] = isotopes.get(h);
-                                    }
-                                    if (createScanNumObjects) { //act as mzml
-                                        spectra.add(experimentalSpectrum(file, title, mzArray, intArray, RT, IM));
-                                        title = null;
-                                    } else { //act as predictions
-                                        PredictionEntry newPred = new PredictionEntry(mzArray, intArray,
-                                                new int[0], new int[0], fragmentArray);
-                                        newPred.setRT(RT);
-                                        newPred.setIM(IM);
-                                        if (isotopeArray.length > 0) {
-                                            newPred.isotopes = isotopeArray;
+                                    case 'P': //PEPMASS or PEPTIDE, or Mascot's PFA, none of which is read
+                                        start += returnAdd('\n', finalData, start) + 1;
+                                        break;
+                                    case 'R': //RTINSECONDS
+                                        if (finalData[start + 1] == 'T') {
+                                            if (finalData[start + 4] == 'S') {
+                                                start += 12;
+                                                line = returnString('\n', finalData, start);
+                                                RT = Float.parseFloat(line) / 60;
+                                            } else {
+                                                start += 3;
+                                                line = returnString('\n', finalData, start);
+                                                RT = Float.parseFloat(line);
+                                            }
                                         }
-                                        //convert title to base format
-                                        String basePep = sb.toString();
-                                        if (model.contains("pDeep")) {
-                                            basePep = new PeptideFormatter(basePep,
-                                                    basePep.split("\\|")[2], "pdeep3").getBaseCharge();
+                                        //by bytes, as a line's decoded length is shorter than its bytes for non-ASCII text
+                                        start += returnAdd('\n', finalData, start) + 1;
+                                        break;
+                                    case 'E': // END IONS
+                                        if (!startsWith(finalData, start, "END IONS")) { //Mascot's ERRORTOLERANT
+                                            start += returnAdd('\n', finalData, start) + 1;
+                                            break;
                                         }
-                                        allPreds.put(basePep, newPred);
-                                        sb.setLength(0);
-                                    }
+                                        start += 9;
+                                        inEntry = false;
+                                        //do create scanNumObj
+                                        float[] mzArray = new float[mzs.size()];
+                                        for (int h = 0; h < mzs.size(); h++) {
+                                            mzArray[h] = mzs.get(h);
+                                        }
+                                        float[] intArray = new float[intensities.size()];
+                                        for (int h = 0; h < intensities.size(); h++) {
+                                            intArray[h] = intensities.get(h);
+                                        }
+                                        String[] fragmentArray = new String[fragmentIonTypes.size()];
+                                        for (int h = 0; h < fragmentIonTypes.size(); h++) {
+                                            fragmentArray[h] = fragmentIonTypes.get(h);
+                                        }
+                                        int[] isotopeArray = new int[isotopes.size()];
+                                        for (int h = 0; h < isotopes.size(); h++) {
+                                            isotopeArray[h] = isotopes.get(h);
+                                        }
+                                        if (createScanNumObjects) { //act as mzml
+                                            spectra.add(experimentalSpectrum(file, title, mzArray, intArray, RT, IM));
+                                            title = null;
+                                        } else { //act as predictions
+                                            PredictionEntry newPred = new PredictionEntry(mzArray, intArray,
+                                                    new int[0], new int[0], fragmentArray);
+                                            newPred.setRT(RT);
+                                            newPred.setIM(IM);
+                                            if (isotopeArray.length > 0) {
+                                                newPred.isotopes = isotopeArray;
+                                            }
+                                            //convert title to base format
+                                            String basePep = sb.toString();
+                                            if (model.contains("pDeep")) {
+                                                basePep = new PeptideFormatter(basePep,
+                                                        basePep.split("\\|")[2], "pdeep3").getBaseCharge();
+                                            }
+                                            allPreds.put(basePep, newPred);
+                                            sb.setLength(0);
+                                        }
 
-                                    //reset for next peptide/PSM
-                                    mzs.clear();
-                                    intensities.clear();
-                                    fragmentIonTypes.clear();
-                                    isotopes.clear();
-                                    break;
-                                case 'B': // BEGIN IONS
-                                    if (!startsWith(finalData, start, "BEGIN IONS")) {
+                                        //reset for next peptide/PSM
+                                        mzs.clear();
+                                        intensities.clear();
+                                        fragmentIonTypes.clear();
+                                        isotopes.clear();
+                                        break;
+                                    case 'B': // BEGIN IONS
+                                        if (!startsWith(finalData, start, "BEGIN IONS")) {
+                                            start += returnAdd('\n', finalData, start) + 1;
+                                            break;
+                                        }
+                                        start += 11;
+                                        inEntry = true;
+                                        title = null; //a TITLE outside an entry numbers none
+                                        break;
+                                    case '1': // 1/K0
+                                        if (finalData[start + 1] == '/') {
+                                            start += 5;
+                                            line = returnString('\n', finalData, start);
+                                            IM = Float.parseFloat(line);
+                                        } else {
+                                            line = returnString(new char[]{' ', '\t'}, finalData, start);
+                                            float newMZ = Float.parseFloat(line);
+
+                                            start += line.length() + 1;
+
+                                            line = returnString('\n', finalData, start);
+                                            //TODO: String[] lineSplit = line.split("[ \t]+");
+                                            String[] lineSplit = line.split(" "); //for pdeep2 predictions, included space and fragment ion type
+                                            if (lineSplit.length != 1) {
+                                                if (! ignoredFragmentIonTypesSet.contains(lineSplit[1])) {
+                                                    fragmentIonTypes.add(lineSplit[1]);
+                                                    mzs.add(newMZ);
+                                                    intensities.add(Float.parseFloat(lineSplit[0]));
+                                                    if (lineSplit.length == 3) {
+                                                        isotopes.add(Integer.valueOf(lineSplit[2]));
+                                                    }
+                                                }
+                                            } else {
+                                                mzs.add(newMZ);
+                                                intensities.add(Float.parseFloat(lineSplit[0]));
+                                            }
+                                        }
                                         start += returnAdd('\n', finalData, start) + 1;
                                         break;
-                                    }
-                                    start += 11;
-                                    inEntry = true;
-                                    title = null; //a TITLE outside an entry numbers none
-                                    break;
-                                case '1': // 1/K0
-                                    if (finalData[start + 1] == '/') {
-                                        start += 5;
-                                        line = returnString('\n', finalData, start);
-                                        IM = Float.parseFloat(line);
-                                    } else {
+                                    case '2': //if number, skip switch
+                                    case '3':
+                                    case '4':
+                                    case '5':
+                                    case '6':
+                                    case '7':
+                                    case '8':
+                                    case '9':
+                                    case '0':
                                         line = returnString(new char[]{' ', '\t'}, finalData, start);
                                         float newMZ = Float.parseFloat(line);
 
                                         start += line.length() + 1;
 
                                         line = returnString('\n', finalData, start);
-                                        //TODO: String[] lineSplit = line.split("[ \t]+");
                                         String[] lineSplit = line.split(" "); //for pdeep2 predictions, included space and fragment ion type
                                         if (lineSplit.length != 1) {
                                             if (! ignoredFragmentIonTypesSet.contains(lineSplit[1])) {
@@ -384,43 +418,14 @@ public class MgfFileReader implements LibraryPredictionMapper {
                                             mzs.add(newMZ);
                                             intensities.add(Float.parseFloat(lineSplit[0]));
                                         }
-                                    }
-                                    start += returnAdd('\n', finalData, start) + 1;
-                                    break;
-                                case '2': //if number, skip switch
-                                case '3':
-                                case '4':
-                                case '5':
-                                case '6':
-                                case '7':
-                                case '8':
-                                case '9':
-                                case '0':
-                                    line = returnString(new char[]{' ', '\t'}, finalData, start);
-                                    float newMZ = Float.parseFloat(line);
-
-                                    start += line.length() + 1;
-
-                                    line = returnString('\n', finalData, start);
-                                    String[] lineSplit = line.split(" "); //for pdeep2 predictions, included space and fragment ion type
-                                    if (lineSplit.length != 1) {
-                                        if (! ignoredFragmentIonTypesSet.contains(lineSplit[1])) {
-                                            fragmentIonTypes.add(lineSplit[1]);
-                                            mzs.add(newMZ);
-                                            intensities.add(Float.parseFloat(lineSplit[0]));
-                                            if (lineSplit.length == 3) {
-                                                isotopes.add(Integer.valueOf(lineSplit[2]));
-                                            }
-                                        }
-                                    } else {
-                                        mzs.add(newMZ);
-                                        intensities.add(Float.parseFloat(lineSplit[0]));
-                                    }
-                                    start += returnAdd('\n', finalData, start) + 1;
-                                    break;
-                                default: //USERNAME
-                                    start += returnAdd('\n', finalData, start) + 1;
-                                    break;
+                                        start += returnAdd('\n', finalData, start) + 1;
+                                        break;
+                                    default: //USERNAME
+                                        start += returnAdd('\n', finalData, start) + 1;
+                                        break;
+                                }
+                            } catch (NumberFormatException e) {
+                                throw unreadableLine(file, finalData, lineStart, title);
                             }
                         }
 
@@ -543,6 +548,21 @@ public class MgfFileReader implements LibraryPredictionMapper {
         }
         int scanNum = scanNumber(file, title);
         return Map.entry(scanNum, new MzmlScanNumber(scanNum, mzArray, intArray, RT, IM));
+    }
+
+    /**
+     * A line of an MGF entry whose number cannot be read, such as a peak, RTINSECONDS or 1/K0 line. The run stops
+     * on it with one error, as MSFragger does, naming the file, the line and, once read, the entry's TITLE.
+     */
+    static FatalException unreadableLine(String file, byte[] data, int lineStart, String title) {
+        int lineEnd = lineStart;
+        while (lineEnd < data.length && data[lineEnd] != '\n') {
+            lineEnd++;
+        }
+        String line = new String(data, lineStart, lineEnd - lineStart, StandardCharsets.UTF_8).trim();
+        return new FatalException("Cannot read the numbers in the line '" + line + "' of "
+                + (title == null ? "a spectrum" : "the spectrum titled '" + title + "'") + " in "
+                + new File(file).getName());
     }
 
     private static FatalException untitled(String file) {

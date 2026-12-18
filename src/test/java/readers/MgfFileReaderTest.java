@@ -191,6 +191,24 @@ class MgfFileReaderTest {
     }
 
     @Test
+    void anUnreadableNumberStopsTheReadWithOneError() throws Exception {
+        String titled = "BEGIN IONS\nTITLE=run.1.1.2\nCHARGE=2+\n";
+        for (String line : new String[]{"100.1 ten", "1x0.1 10", "RTINSECONDS=one minute", "1/K0=x"}) {
+            Path path = write(titled + line + "\n100.1 10\nEND IONS\n");
+            Constants.numThreads = 1;
+            FatalException e = assertThrows(FatalException.class,
+                    () -> new MgfFileReader(path.toString(), true, executor, ""));
+            assertEquals("Cannot read the numbers in the line '" + line
+                    + "' of the spectrum titled 'run.1.1.2' in run.mgf", e.getMessage());
+        }
+        //before the entry's TITLE
+        Path path = write("BEGIN IONS\nRTINSECONDS=x\nTITLE=run.1.1.2\n100.1 10\nEND IONS\n");
+        FatalException e = assertThrows(FatalException.class,
+                () -> new MgfFileReader(path.toString(), true, executor, ""));
+        assertEquals("Cannot read the numbers in the line 'RTINSECONDS=x' of a spectrum in run.mgf", e.getMessage());
+    }
+
+    @Test
     void aTitleOutsideAnEntryNumbersNoSpectrum() throws Exception {
         String untitled = "BEGIN IONS\nCHARGE=2+\n100.1 10\nEND IONS\n";
         for (String mgf : new String[]{"TITLE=run.1.1.2\n" + untitled,

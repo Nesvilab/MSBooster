@@ -62,6 +62,27 @@ public class PinMzmlMatcher {
         }
     }
 
+    /**
+     * Files a spectrum file given by its path under the run names of the pin files it serves: its name without the
+     * extension, and for an _uncalibrated.mzML also the name without that suffix; an _uncalibrated.mgf only under
+     * the latter. Any other file is left out. The suffixes are compared with the file name, which can be shorter
+     * than they are.
+     */
+    static void addSpectrumFile(Map<String, File> mzmlFileMap, File f) {
+        String name = f.getName();
+        String lowerName = name.toLowerCase();
+        if (lowerName.endsWith("_uncalibrated.mzml")) {
+            mzmlFileMap.put(name.substring(0, name.length() - 18), f);
+            mzmlFileMap.put(name.substring(0, name.length() - 5), f);
+        } else if (lowerName.endsWith(".mzml")) {
+            mzmlFileMap.put(name.substring(0, name.length() - 5), f);
+        } else if (lowerName.endsWith("_uncalibrated.mgf")) {
+            mzmlFileMap.put(name.substring(0, name.length() - 17), f);
+        } else if (lowerName.endsWith(".mgf")) {
+            mzmlFileMap.put(name.substring(0, name.length() - 4), f);
+        }
+    }
+
     public PinMzmlMatcher(String mzmlElements, String pinElements)
             throws IOException, FileParsingException, ExecutionException, InterruptedException {
         //get pin files
@@ -111,16 +132,7 @@ public class PinMzmlMatcher {
         for (String element : allMzmlDirectories) {
             File f = new File(element);
             if (f.isFile()) {
-                if (element.substring(element.length() - 17).equalsIgnoreCase("uncalibrated.mzml")) {
-                    mzmlFileMap.put(f.getName().substring(0, f.getName().length() - 18), f);
-                    mzmlFileMap.put(f.getName().substring(0, f.getName().length() - 5), f);
-                } else if (element.substring(element.length() - 4).equalsIgnoreCase("mzml")) {
-                    mzmlFileMap.put(f.getName().substring(0, f.getName().length() - 5), f);
-                } else if (element.substring(element.length() - 16).equalsIgnoreCase("uncalibrated.mgf")) {
-                    mzmlFileMap.put(f.getName().substring(0, f.getName().length() - 17), f);
-                } else if (element.substring(element.length() - 3).equalsIgnoreCase("mgf")) {
-                    mzmlFileMap.put(f.getName().substring(0, f.getName().length() - 4), f);
-                }
+                addSpectrumFile(mzmlFileMap, f);
             } else { //directory
                 List<File> mzmlFilesCollection = Files.list(f.toPath())
                     .filter(Files::isRegularFile)

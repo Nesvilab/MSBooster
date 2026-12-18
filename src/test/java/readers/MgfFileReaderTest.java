@@ -20,17 +20,24 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import allconstants.Constants;
 import allconstants.NceConstants;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.AbstractExecutorService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 import mainsteps.MzmlScanNumber;
 import mainsteps.PinMzmlMatcher;
 import org.junit.jupiter.api.AfterEach;
@@ -180,6 +187,187 @@ class MgfFileReaderTest {
             FatalException e = assertThrows(FatalException.class,
                     () -> new MgfFileReader(path.toString(), true, executor, ""));
             assertTrue(e.getMessage().contains("run.mgf") && e.getMessage().contains("TITLE"), e.getMessage());
+        }
+    }
+
+    @Test
+    void aTitleOutsideAnEntryNumbersNoSpectrum() throws Exception {
+        String untitled = "BEGIN IONS\nCHARGE=2+\n100.1 10\nEND IONS\n";
+        for (String mgf : new String[]{"TITLE=run.1.1.2\n" + untitled,
+                spectrum("run.1.1.2", 60, 1) + "TITLE=run.3.3.2\n" + untitled}) {
+            Path path = write(mgf);
+            Constants.numThreads = 1;
+            FatalException e = assertThrows(FatalException.class,
+                    () -> new MgfFileReader(path.toString(), true, executor, ""));
+            assertTrue(e.getMessage().contains("without a TITLE"), e.getMessage());
+        }
+    }
+
+    @Test
+    void anEntryIsNumberedByItsLastTitleAsInMsFragger() throws Exception {
+        Path mgf = write(spectrum("spectrum_one", 60, 2).replace("RTINSECONDS", "TITLE=run.6.6.2\nRTINSECONDS")
+                + spectrum("run.7.7.2", 120, 1).replace("RTINSECONDS", "TITLE=run.8.8.2\nRTINSECONDS"));
+        Constants.numThreads = 1;
+        MgfFileReader reader = new MgfFileReader(mgf.toString(), true, executor, "");
+        assertEquals(Set.of(6, 8), reader.scanNumberObjects.keySet());
+        assertEquals(2, reader.scanNumberObjects.get(6).expMZs.length);
+
+        Path lastUnreadable = write(spectrum("run.5.5.2", 60, 2).replace("RTINSECONDS", "TITLE=spectrum_two\nRTINSECONDS"));
+        FatalException e = assertThrows(FatalException.class,
+                () -> new MgfFileReader(lastUnreadable.toString(), true, executor, ""));
+        assertTrue(e.getMessage().contains("'spectrum_two'"), e.getMessage());
+    }
+
+    @Test
+    void keyLinesAreReadPastLeadingSpaceAsMsFraggerTrimsThem() throws Exception {
+        String mgf = "BEGIN IONS\n  TITLE=run.5.5.2\n\tRTINSECONDS=60\nCHARGE=2+\n  100.5 10\n101.5 11\n  END IONS\n"
+                + "  BEGIN IONS\nTITLE=run.9.9.2\nRTINSECONDS=120\nCHARGE=2+\n200.5 10\n \tEND IONS\n"
+                + spectrum("run.12.12.2", 180, 3).replace("END IONS", "    END IONS");
+        for (String file : new String[]{mgf, mgf.trim()}) {
+            Path path = write(file);
+            for (int t : new int[]{1, 2}) {
+                Constants.numThreads = t;
+                MgfFileReader reader = new MgfFileReader(path.toString(), true, executor, "");
+                assertEquals(Set.of(5, 9, 12), reader.scanNumberObjects.keySet(), t + " threads");
+                assertEquals(2, reader.scanNumberObjects.get(5).expMZs.length);
+                assertEquals(1f, reader.scanNumberObjects.get(5).RT);
+                assertEquals(1, reader.scanNumberObjects.get(9).expMZs.length);
+                assertEquals(3, reader.scanNumberObjects.get(12).expMZs.length);
+            }
+        }
+    }
+
+    @Test
+    void nonAsciiTextOutsideATitleKeepsTheReadOnItsLines() throws Exception {
+        //such a line used to be stepped over by its decoded length, which is shorter than its bytes when the default
+        //charset is UTF-8 (-Dfile.encoding=UTF-8, or Java 18 on), so the read lost its place in the file
+        Path mgf = dir.resolve("run.mgf");
+        Files.write(mgf, ("USERNAME=\u6570 12\n"
+                + spectrum("run.5.5.2", 60, 2).replace("CHARGE=", "REMARK=J\u00f6rg \u6570 12\nCHARGE=")
+                + spectrum("run.9.9.2", 120, 1)).getBytes(StandardCharsets.UTF_8));
+        for (int t : new int[]{1, 2}) {
+            Constants.numThreads = t;
+            MgfFileReader reader = new MgfFileReader(mgf.toString(), true, executor, "");
+            assertEquals(Set.of(5, 9), reader.scanNumberObjects.keySet(), t + " threads");
+            assertEquals(2, reader.scanNumberObjects.get(5).expMZs.length);
+            assertEquals(1f, reader.scanNumberObjects.get(5).RT);
+            assertEquals(1, reader.scanNumberObjects.get(9).expMZs.length);
+        }
+    }
+
+    @Test
+    void ofSpectraSharingAScanNumberTheFirstInTheFileIsKept() throws Exception {
+        StringBuilder sb = new StringBuilder(spectrum("a.5.5.2", 60, 3))
+                .append(spectrum("a.6.6.2", 60, 2)).append(spectrum("b.6.6.3", 60, 4));
+        for (int i = 0; i < 300; i++) {
+            sb.append(spectrum("run." + (1000 + i) + "." + (1000 + i) + ".2", 60, 1));
+        }
+        sb.append(spectrum("b.5.5.3", 120, 1));
+        Path mgf = write(sb.toString());
+        Constants.numThreads = 3;
+        //the last chunk is read first, as a fast thread may read it
+        String printed = printed(() -> {
+            MgfFileReader reader = new MgfFileReader(mgf.toString(), true, new HeldExecutor(3), "");
+            assertEquals(302, reader.scanNumberObjects.size());
+            assertEquals(3, reader.scanNumberObjects.get(5).expMZs.length);
+            assertEquals(1f, reader.scanNumberObjects.get(5).RT);
+            assertEquals(2, reader.scanNumberObjects.get(6).expMZs.length);
+        });
+        assertEquals(List.of("run.mgf: 2 scan numbers are shared by more than one spectrum; the first spectrum with "
+                + "each is used"), warnings(printed));
+
+        Path two = write(spectrum("a.5.5.2", 60, 3) + spectrum("b.5.5.3", 120, 1));
+        Constants.numThreads = 1;
+        printed = printed(() -> assertEquals(3,
+                new MgfFileReader(two.toString(), true, executor, "").scanNumberObjects.get(5).expMZs.length));
+        assertEquals(List.of("run.mgf: 1 scan number is shared by more than one spectrum; the first spectrum with it "
+                + "is used"), warnings(printed));
+    }
+
+    @Test
+    void aShortFileIsReadOnOneThreadWithoutChangingTheRunsThreadCount() throws Exception {
+        Path mgf = write(spectrum("run.5.5.2", 60, 2));
+        Constants.numThreads = 4;
+        HeldExecutor inline = new HeldExecutor(1);
+        MgfFileReader reader = new MgfFileReader(mgf.toString(), true, inline, "");
+        assertEquals(Set.of(5), reader.scanNumberObjects.keySet());
+        //what another read on the run's pool would see while this one runs
+        assertEquals(List.of(4), inline.threadCounts);
+        assertEquals(4, Constants.numThreads);
+    }
+
+    private static String spectrum(String title, int rtSeconds, int peaks) {
+        StringBuilder sb = new StringBuilder("BEGIN IONS\nTITLE=").append(title).append("\nRTINSECONDS=")
+                .append(rtSeconds).append("\nPEPMASS=500.25 1000\nCHARGE=2+\n");
+        for (int i = 0; i < peaks; i++) {
+            sb.append(100 + i).append(".5 ").append(10 + i).append('\n');
+        }
+        return sb.append("END IONS\n").toString();
+    }
+
+    private static String printed(Runnable code) {
+        PrintStream out = System.out;
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try {
+            System.setOut(new PrintStream(bytes, true, StandardCharsets.UTF_8));
+            code.run();
+        } finally {
+            System.setOut(out);
+        }
+        return bytes.toString(StandardCharsets.UTF_8);
+    }
+
+    private static List<String> warnings(String printed) {
+        return printed.lines().filter(l -> l.contains(" [WARN] - "))
+                .map(l -> l.substring(l.indexOf(" [WARN] - ") + 10)).collect(Collectors.toList());
+    }
+
+    /**
+     * Holds the tasks it is given until it has n of them, then runs them on the caller's thread, the last given first;
+     * with n = 1 it runs each as it is given. Records Constants.numThreads as each task is given.
+     */
+    private static final class HeldExecutor extends AbstractExecutorService {
+        private final int n;
+        private final Deque<Runnable> held = new ArrayDeque<>();
+        final List<Integer> threadCounts = new ArrayList<>();
+
+        HeldExecutor(int n) {
+            this.n = n;
+        }
+
+        @Override
+        public void execute(Runnable task) {
+            threadCounts.add(Constants.numThreads);
+            held.push(task);
+            if (held.size() == n) {
+                while (!held.isEmpty()) {
+                    held.pop().run();
+                }
+            }
+        }
+
+        @Override
+        public void shutdown() {
+        }
+
+        @Override
+        public List<Runnable> shutdownNow() {
+            return new ArrayList<>(held);
+        }
+
+        @Override
+        public boolean isShutdown() {
+            return false;
+        }
+
+        @Override
+        public boolean isTerminated() {
+            return held.isEmpty();
+        }
+
+        @Override
+        public boolean awaitTermination(long timeout, TimeUnit unit) {
+            return held.isEmpty();
         }
     }
 

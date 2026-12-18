@@ -14,6 +14,8 @@
 
 package readers;
 
+import static utils.Print.printWarn;
+
 import allconstants.Constants;
 import allconstants.FragmentIonConstants;
 import mainsteps.MzmlScanNumber;
@@ -33,7 +35,9 @@ import java.io.FileWriter;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -50,7 +54,6 @@ public class MgfFileReader implements LibraryPredictionMapper {
     private PredictionEntryHashMap allPreds = new PredictionEntryHashMap();
     protected PredictionEntryHashMap allPredsHashMap = new PredictionEntryHashMap();
     public ConcurrentHashMap<Integer, MzmlScanNumber> scanNumberObjects = new ConcurrentHashMap<>();
-    private final List<Future> futureList = new ArrayList<>(Constants.numThreads);
 
     private String returnString(char endChar, byte[] myData, int startInt) {
         int addInt = 0;
@@ -103,6 +106,9 @@ public class MgfFileReader implements LibraryPredictionMapper {
             //load data
             File myFile = new File(file);
             ArrayList<String> allPaths = new ArrayList<>();
+
+            //scan numbers that more than one spectrum has, each kept for the first of them in the file
+            Set<Integer> sharedScanNums = new HashSet<>();
 
             //potentially split data files if mgf is too big
             boolean delFiles = false;
@@ -182,13 +188,14 @@ public class MgfFileReader implements LibraryPredictionMapper {
 
                 //find where specific lines are
                 int[] chunks = null;
-                int ogNumThreads = Constants.numThreads;
+                //local, so that a short file read alongside others does not change the run's thread count
+                int numThreads = Constants.numThreads;
                 try {
-                    chunks = new int[Constants.numThreads + 1];
+                    chunks = new int[numThreads + 1];
                     chunks[0] = 0;
-                    chunks[Constants.numThreads] = data.length;
-                    int jump = data.length / Constants.numThreads;
-                    for (int l = 1; l < Constants.numThreads; l++) {
+                    chunks[numThreads] = data.length;
+                    int jump = data.length / numThreads;
+                    for (int l = 1; l < numThreads; l++) {
                         int start = jump * l;
                         while (true) {
                             if (data[start] == '\n') {
@@ -201,22 +208,24 @@ public class MgfFileReader implements LibraryPredictionMapper {
                         }
                     }
                 } catch (Exception e) { //short mgf
-                    Constants.numThreads = 1;
-                    chunks = new int[Constants.numThreads + 1];
+                    numThreads = 1;
+                    chunks = new int[numThreads + 1];
                     chunks[0] = 0;
                     chunks[1] = data.length;
                 }
 
                 //parallelize
-                for (int i = 0; i < Constants.numThreads; i++) {
+                List<Future<List<Map.Entry<Integer, MzmlScanNumber>>>> futureList = new ArrayList<>(numThreads);
+                for (int i = 0; i < numThreads; i++) {
                     int finalI = i;
                     byte[] finalData = data;
                     int[] finalChunks = chunks;
                     futureList.add(executorService.submit(() -> {
-                        int scanNum = 0;
+                        //the chunk's experimental spectra by scan number, in file order
+                        List<Map.Entry<Integer, MzmlScanNumber>> spectra = new ArrayList<>();
                         //a chunk after the first starts past the BEGIN IONS of its first entry
                         boolean inEntry = finalI != 0 && finalChunks[finalI] < finalChunks[finalI + 1];
-                        boolean titled = false; //the open entry has had its TITLE
+                        String title = null; //the open entry's last TITLE, which numbers it, as in MSFragger
                         StringBuilder sb = new StringBuilder();
                         float RT = 0;
                         float IM = 0;
@@ -230,6 +239,14 @@ public class MgfFileReader implements LibraryPredictionMapper {
                         String line = "";
 
                         while (start < end - 11) {
+                            if (createScanNumObjects) { //MSFragger trims a line before reading its key
+                                while (start < end && (finalData[start] == ' ' || finalData[start] == '\t')) {
+                                    start++;
+                                }
+                                if (start >= end) {
+                                    break;
+                                }
+                            }
                             switch (finalData[start]) {
                                 case 'T': //TITLE
                                     if (!startsWith(finalData, start, "TITLE=")) { //Mascot's TOL, TOLU, TAXONOMY
@@ -241,10 +258,8 @@ public class MgfFileReader implements LibraryPredictionMapper {
                                     line = new String(finalData, start, titleLength);
                                     sb.append(line).append("|");
 
-                                    if (createScanNumObjects) { //an experimental spectrum, numbered as MSFragger numbers it
-                                        scanNum = scanNumber(file, line);
-                                        titled = true;
-                                        String title = line.trim();
+                                    if (createScanNumObjects) { //an experimental spectrum, numbered at its END IONS
+                                        title = line.trim();
                                         if (title.startsWith("Cmpd ")) { //timsTOF
                                             Matcher im = IM_IN_TITLE.matcher(title);
                                             if (im.find()) {
@@ -278,10 +293,9 @@ public class MgfFileReader implements LibraryPredictionMapper {
                                             line = returnString('\n', finalData, start);
                                             RT = Float.parseFloat(line);
                                         }
-                                    } else {
-                                        line = returnString('\n', finalData, start);
                                     }
-                                    start += line.length() + 1;
+                                    //by bytes, as a line's decoded length is shorter than its bytes for non-ASCII text
+                                    start += returnAdd('\n', finalData, start) + 1;
                                     break;
                                 case 'E': // END IONS
                                     if (!startsWith(finalData, start, "END IONS")) { //Mascot's ERRORTOLERANT
@@ -308,29 +322,8 @@ public class MgfFileReader implements LibraryPredictionMapper {
                                         isotopeArray[h] = isotopes.get(h);
                                     }
                                     if (createScanNumObjects) { //act as mzml
-                                        if (!titled) {
-                                            throw untitled(file);
-                                        }
-                                        titled = false;
-                                        if (! scanNumberObjects.containsKey(scanNum)) {
-                                            Integer[] indices = new Integer[mzArray.length];
-                                            for (int j = 0; j < mzArray.length; j++) {
-                                                indices[j] = j;
-                                            }
-                                            Arrays.sort(indices, (a, b) -> {
-                                                float aValue = mzArray[a];
-                                                float bValue = mzArray[b];
-                                                return Float.compare(aValue, bValue);
-                                            });
-                                            float[] sortedMzArray = new float[mzArray.length];
-                                            float[] sortedIntArray = new float[mzArray.length];
-
-                                            for (int j = 0; j < mzArray.length; j++) {
-                                                sortedMzArray[j] = mzArray[indices[j]];
-                                                sortedIntArray[j] = intArray[indices[j]];
-                                            }
-                                            scanNumberObjects.put(scanNum, new MzmlScanNumber(scanNum, sortedMzArray, sortedIntArray, RT, IM));
-                                        }
+                                        spectra.add(experimentalSpectrum(file, title, mzArray, intArray, RT, IM));
+                                        title = null;
                                     } else { //act as predictions
                                         PredictionEntry newPred = new PredictionEntry(mzArray, intArray,
                                                 new int[0], new int[0], fragmentArray);
@@ -356,8 +349,13 @@ public class MgfFileReader implements LibraryPredictionMapper {
                                     isotopes.clear();
                                     break;
                                 case 'B': // BEGIN IONS
+                                    if (!startsWith(finalData, start, "BEGIN IONS")) {
+                                        start += returnAdd('\n', finalData, start) + 1;
+                                        break;
+                                    }
                                     start += 11;
                                     inEntry = true;
+                                    title = null; //a TITLE outside an entry numbers none
                                     break;
                                 case '1': // 1/K0
                                     if (finalData[start + 1] == '/') {
@@ -387,7 +385,7 @@ public class MgfFileReader implements LibraryPredictionMapper {
                                             intensities.add(Float.parseFloat(lineSplit[0]));
                                         }
                                     }
-                                    start += line.length() + 1;
+                                    start += returnAdd('\n', finalData, start) + 1;
                                     break;
                                 case '2': //if number, skip switch
                                 case '3':
@@ -418,11 +416,10 @@ public class MgfFileReader implements LibraryPredictionMapper {
                                         mzs.add(newMZ);
                                         intensities.add(Float.parseFloat(lineSplit[0]));
                                     }
-                                    start += line.length() + 1;
+                                    start += returnAdd('\n', finalData, start) + 1;
                                     break;
                                 default: //USERNAME
-                                    line = returnString('\n', finalData, start);
-                                    start += line.length() + 1;
+                                    start += returnAdd('\n', finalData, start) + 1;
                                     break;
                             }
                         }
@@ -447,27 +444,8 @@ public class MgfFileReader implements LibraryPredictionMapper {
                         if (createScanNumObjects) { //act as mzml
                             //the file's last entry, whose END IONS the loop stops short of. There is none when
                             //the loop closed the chunk's last entry, or the file holds no entry
-                            if (inEntry && !titled) {
-                                throw untitled(file);
-                            }
-                            if (inEntry && ! scanNumberObjects.containsKey(scanNum)) {
-                                Integer[] indices = new Integer[mzArray.length];
-                                for (int j = 0; j < mzArray.length; j++) {
-                                    indices[j] = j;
-                                }
-                                Arrays.sort(indices, (a, b) -> {
-                                    float aValue = mzArray[a];
-                                    float bValue = mzArray[b];
-                                    return Float.compare(aValue, bValue);
-                                });
-                                float[] sortedMzArray = new float[mzArray.length];
-                                float[] sortedIntArray = new float[mzArray.length];
-
-                                for (int j = 0; j < mzArray.length; j++) {
-                                    sortedMzArray[j] = mzArray[indices[j]];
-                                    sortedIntArray[j] = intArray[indices[j]];
-                                }
-                                scanNumberObjects.put(scanNum, new MzmlScanNumber(scanNum, sortedMzArray, sortedIntArray, RT, IM));
+                            if (inEntry) {
+                                spectra.add(experimentalSpectrum(file, title, mzArray, intArray, RT, IM));
                             }
                         } else { //act as predictions
                             PredictionEntry newPred = new PredictionEntry(mzArray, intArray,
@@ -491,15 +469,23 @@ public class MgfFileReader implements LibraryPredictionMapper {
                         intensities.clear();
                         fragmentIonTypes.clear();
                         isotopes.clear();
+                        return spectra;
                     }));
                 }
-                try {
-                    for (Future future : futureList) {
-                        future.get();
+                //merged in file order, so that the first spectrum with a scan number is kept whatever the threads' timing
+                for (Future<List<Map.Entry<Integer, MzmlScanNumber>>> future : futureList) {
+                    for (Map.Entry<Integer, MzmlScanNumber> spectrum : future.get()) {
+                        if (scanNumberObjects.putIfAbsent(spectrum.getKey(), spectrum.getValue()) != null) {
+                            sharedScanNums.add(spectrum.getKey());
+                        }
                     }
-                } finally {
-                    Constants.numThreads = ogNumThreads;
                 }
+            }
+            if (!sharedScanNums.isEmpty()) {
+                int n = sharedScanNums.size();
+                printWarn(new File(file).getName() + ": " + n + (n == 1 ? " scan number is" : " scan numbers are")
+                        + " shared by more than one spectrum; the first spectrum with " + (n == 1 ? "it" : "each")
+                        + " is used");
             }
         } catch (Exception e) {
             FatalException fatal = FatalException.in(e);
@@ -544,6 +530,21 @@ public class MgfFileReader implements LibraryPredictionMapper {
                 + "'.'-separated field of the TITLE (run.scan.scan.charge)");
     }
 
+    /**
+     * An experimental spectrum, keyed by the scan number MSFragger gives it from its entry's last TITLE. The
+     * MzmlScanNumber sorts its peaks by m/z.
+     *
+     * @throws FatalException when the entry has no TITLE, or its TITLE holds no scan number
+     */
+    private static Map.Entry<Integer, MzmlScanNumber> experimentalSpectrum(String file, String title, float[] mzArray,
+                                                                           float[] intArray, float RT, float IM) {
+        if (title == null) {
+            throw untitled(file);
+        }
+        int scanNum = scanNumber(file, title);
+        return Map.entry(scanNum, new MzmlScanNumber(scanNum, mzArray, intArray, RT, IM));
+    }
+
     private static FatalException untitled(String file) {
         return new FatalException(new File(file).getName() + " has a spectrum without a TITLE line. MSFragger "
                 + "numbers an MGF spectrum by its TITLE");
@@ -564,6 +565,5 @@ public class MgfFileReader implements LibraryPredictionMapper {
         allPreds.clear();
         allPredsHashMap.clear();
         scanNumberObjects.clear();
-        futureList.clear();
     }
 }

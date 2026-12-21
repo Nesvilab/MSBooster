@@ -4,8 +4,11 @@ import allconstants.Constants;
 import allconstants.NceConstants;
 import com.google.gson.Gson;
 import com.google.gson.reflect.TypeToken;
+import org.duckdb.DuckDBAppender;
+import org.duckdb.DuckDBConnection;
 import peptideptmformatting.CustomMods;
 import peptideptmformatting.PeptideFormatter;
+import readers.datareaders.ProteinNames;
 import utils.Multithreader;
 import utils.Print;
 import utils.ProgressReporter;
@@ -27,6 +30,7 @@ import java.sql.*;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -35,43 +39,172 @@ import java.util.stream.Collectors;
 import static utils.Print.printInfo;
 
 public class Helpers {
+    /**
+     * A library's 19 columns, in order, with their DuckDB types: FragSpecLib's library.tsv, and the
+     * first 19 columns of its library.parquet. Every predicted library is written in it, TSV and
+     * Parquet alike, whichever predictor made it: FragCast writes it itself, and the AlphaPeptDeep
+     * server's 15 columns are converted into it ({@link #librarySelect}). The numbers are in the
+     * server's types - the ion mobility a float, which is what the server writes whenever it predicts
+     * one, and the only type FragDIA takes one in. The experimental retention time is a float, as
+     * FragSpecLib writes its measured one; a predicted library's is null.
+     */
+    static final String[][] LIBRARY_SCHEMA = {
+            {"PrecursorMz", "FLOAT"}, {"ProductMz", "FLOAT"}, {"Annotation", "VARCHAR"},
+            {"ProteinId", "VARCHAR"}, {"GeneName", "VARCHAR"}, {"PeptideSequence", "VARCHAR"},
+            {"ModifiedPeptideSequence", "VARCHAR"}, {"PrecursorCharge", "SMALLINT"},
+            {"LibraryIntensity", "FLOAT"}, {"NormalizedRetentionTime", "FLOAT"},
+            {"PrecursorIonMobility", "FLOAT"}, {"FragmentType", "VARCHAR"},
+            {"FragmentCharge", "SMALLINT"}, {"FragmentSeriesNumber", "SMALLINT"},
+            {"FragmentLossType", "VARCHAR"}, {"AverageExperimentalRetentionTime", "FLOAT"},
+            {"AllMappedProteins", "VARCHAR"}, {"AllMappedGenes", "VARCHAR"}, {"Proteotypic", "SMALLINT"}};
+
     /** The column naming a peptide's leading protein, which every library carries. */
     private static final String PROTEIN_ID = "ProteinId";
 
-    /** The column naming a peptide's whole protein group; only FragCast returns one. */
-    private static final String ALL_MAPPED_PROTEINS = "AllMappedProteins";
+    /** The column naming its gene; FragCast writes it, the server does not. */
+    private static final String GENE_NAME = "GeneName";
+
+    /** The four columns naming a peptide's proteins and genes, in {@link ProteinNames#resolve}'s order. */
+    private static final List<String> PROTEIN_COLUMNS =
+            Arrays.asList(PROTEIN_ID, GENE_NAME, "AllMappedProteins", "AllMappedGenes");
 
     /**
-     * The experimental retention time FragSpecLib's library carries and a predicted one has none of;
-     * only FragCast returns the column. It used to arrive as the text {@code ''} and now arrives as a
-     * float column of nulls - and DuckDB writes the two differently to a library.tsv: an empty text
-     * as {@code ""}, a null as nothing at all. The TSV keeps the {@code ""} it has always had.
+     * The experimental retention time FragSpecLib's library carries and a predicted one has none of.
+     * A library.tsv writes it as {@code ""}, the cell it has always held: DuckDB writes an empty text
+     * as {@code ""} and a null as nothing at all.
      */
     private static final String AVERAGE_EXPERIMENTAL_RT = "AverageExperimentalRetentionTime";
 
+    /** The table {@link #loadNames} puts each predicted peptide's protein columns in. */
+    static final String NAMES = "protein_names";
+
+    /** The alias a library is read under, so a column of it cannot be taken for a select alias. */
+    private static final String SOURCE = "lib";
+
     /**
-     * That group reduced to the form the gene map is keyed in: {@code sp|P1|A_HUMAN;sp|P2|B_HUMAN}
-     * becomes {@code P1;P2}.
+     * A library's rows in {@link #LIBRARY_SCHEMA}, as a select list over a library whose columns are
+     * {@code columns}, read as {@link #SOURCE} ({@link #libraryFrom}).
      *
-     * <p>This has to reproduce {@link #transformProteins} exactly, key for key, or the lookup misses
-     * and the genes fall back to accessions. So it mirrors both of that method's rules: an accession
-     * is the second pipe-delimited token when there is one and the label itself otherwise (which is
-     * {@link #extractFromPipeSplit}), and a decoy keeps its prefix - MSFragger writes that prefix on
-     * the {@code sp} token, so taking the accession alone would silently turn a decoy into its
-     * target.
+     * <p>Where {@code named}, the library names no gene - the AlphaPeptDeep server's, whose ProteinId
+     * is the second {@code |} field of each protein, so that every nuORF of one gene shares one - and
+     * its four protein columns come from {@link #NAMES}, joined on PeptideSequence as {@code n}. A
+     * peptide that table lacks keeps its ProteinId, and so does a protein column of a library that has
+     * none, named or not. A library without the experimental retention time - the server predicts
+     * none - has it null. Every other column is the library's, and one it lacks fails the select,
+     * naming the column.
      *
-     * <p>What it does not reproduce is the de-duplication {@link ProteinLabels#normalize} does, and it
-     * does not have to: every writer normalises before a predictor ever sees the column, so a group
-     * reaching a library cannot repeat a protein. A group that somehow did would miss this lookup and
-     * fall back to its accessions, which is a duller answer rather than a wrong one.
+     * <p>For the Parquet library ({@code tsv} false) every column is cast to its type, which costs
+     * nothing where it has it already. A float column that arrives as text has its empty cells read as
+     * null - DuckDB refuses to cast {@code ''} to a float, and an older FragCast wrote
+     * {@code AverageExperimentalRetentionTime} as nothing but {@code ''}; any other text still has to
+     * be a number. For a library.tsv nothing is cast, and the experimental retention time is written as
+     * {@code ""} ({@link #AVERAGE_EXPERIMENTAL_RT}). Each column is named through {@link #SOURCE}:
+     * unqualified, a column the file lacks would bind to the alias of the same name being defined.
      */
-    private static String accessionsOfGroup() {
-        final String prefix = Constants.decoyPrefix.replace("'", "''");
-        return "array_to_string(list_transform(string_split(p." + ALL_MAPPED_PROTEINS + ", ';'), " +
-                "x -> CASE WHEN len(string_split(x, '|')) >= 2 " +
-                "THEN (CASE WHEN starts_with(x, '" + prefix + "') THEN '" + prefix + "' ELSE '' END) " +
-                "|| string_split(x, '|')[2] " +
-                "ELSE x END), ';')";
+    static String librarySelect(Map<String, String> columns, boolean named, boolean tsv) {
+        final StringBuilder select = new StringBuilder();
+        for (String[] column : LIBRARY_SCHEMA) {
+            final String name = column[0];
+            final String source = SOURCE + '.' + name;
+            final String proteinId = SOURCE + '.' + PROTEIN_ID;
+            String value;
+            if (named && PROTEIN_COLUMNS.contains(name)) {
+                value = "COALESCE(n." + name + ", " + (columns.containsKey(name) ? source : proteinId) + ")";
+            } else if (!columns.containsKey(name) && PROTEIN_COLUMNS.contains(name)) {
+                value = proteinId;
+            } else if (!columns.containsKey(name) && AVERAGE_EXPERIMENTAL_RT.equals(name)) {
+                value = "NULL";
+            } else {
+                final boolean emptyTextIsNull = !tsv && column[1].equals("FLOAT") && "VARCHAR".equals(columns.get(name));
+                value = emptyTextIsNull ? "NULLIF(" + source + ", '')" : source;
+            }
+            if (!tsv) {
+                value = "CAST(" + value + " AS " + column[1] + ")";
+            } else if (AVERAGE_EXPERIMENTAL_RT.equals(name)) {
+                value = "COALESCE(CAST(" + value + " AS VARCHAR), '')";
+            }
+            if (select.length() > 0) {
+                select.append(", ");
+            }
+            select.append(value).append(" AS ").append(name);
+        }
+        return select.toString();
+    }
+
+    /**
+     * Where a library's rows are read from, as the clause that follows the select list: the file, as
+     * {@link #SOURCE}, and where {@code named}, joined to {@link #NAMES} and put back in the file's
+     * order, which a join does not keep and a library's fragments of one precursor have to.
+     */
+    static String libraryFrom(String parquet, boolean named) {
+        if (!named) {
+            return " FROM read_parquet('" + sqlPath(parquet) + "') " + SOURCE;
+        }
+        return " FROM read_parquet('" + sqlPath(parquet) + "', file_row_number = true) " + SOURCE +
+                " LEFT JOIN " + NAMES + " n ON n.sequence = " + SOURCE + ".PeptideSequence" +
+                " ORDER BY " + SOURCE + ".file_row_number";
+    }
+
+    /**
+     * Whether a library whose columns are {@code columns} is named from {@link #NAMES}: it names no gene,
+     * and the connection holds that table.
+     */
+    static boolean named(Statement stmt, Map<String, String> columns) throws SQLException {
+        if (columns.containsKey(GENE_NAME)) {
+            return false;
+        }
+        try (ResultSet rs = stmt.executeQuery(
+                "SELECT COUNT(*) FROM duckdb_tables() WHERE table_name = '" + NAMES + "'")) {
+            rs.next();
+            return rs.getLong(1) > 0;
+        }
+    }
+
+    /**
+     * The library's columns and their DuckDB types, in file order. Describing a Parquet file reads
+     * its footer and none of its rows, so asking costs milliseconds whatever the library's size.
+     */
+    static Map<String, String> columnTypes(Statement stmt, String parquet) throws SQLException {
+        final Map<String, String> columns = new LinkedHashMap<>();
+        try (ResultSet rs = stmt.executeQuery("DESCRIBE SELECT * FROM read_parquet('" + sqlPath(parquet) + "')")) {
+            while (rs.next()) {
+                columns.put(rs.getString("column_name"), rs.getString("column_type"));
+            }
+        }
+        return columns;
+    }
+
+    /**
+     * Fills {@link #NAMES} with each predicted peptide's protein columns ({@link ProteinNames#resolve}),
+     * for {@link #librarySelect} to name the AlphaPeptDeep server's library from: the {@code sequence}
+     * and {@code proteins} of every Parquet file the server was sent, named from {@code fasta} when it
+     * is not empty. A peptide listed more than once keeps the proteins it is first listed with.
+     */
+    static void loadNames(Connection conn, File[] inputs, String fasta) throws SQLException, IOException {
+        final Map<String, String> proteinsOf = new LinkedHashMap<>();
+        try (Statement stmt = conn.createStatement()) {
+            for (File input : inputs) {
+                try (ResultSet rs = stmt.executeQuery("SELECT sequence, proteins FROM read_parquet('" +
+                        sqlPath(input.getAbsolutePath()) + "')")) {
+                    while (rs.next()) {
+                        proteinsOf.putIfAbsent(rs.getString(1), ProteinLabels.normalize(rs.getString(2)));
+                    }
+                }
+            }
+            final ProteinNames names = new ProteinNames(proteinsOf.values(), fasta, Constants.decoyPrefix);
+            stmt.execute("CREATE OR REPLACE TABLE " + NAMES + " (sequence VARCHAR, ProteinId VARCHAR, " +
+                    "GeneName VARCHAR, AllMappedProteins VARCHAR, AllMappedGenes VARCHAR)");
+            try (DuckDBAppender appender = conn.unwrap(DuckDBConnection.class)
+                    .createAppender(DuckDBConnection.DEFAULT_SCHEMA, NAMES)) {
+                for (Map.Entry<String, String> entry : proteinsOf.entrySet()) {
+                    appender.beginRow().append(entry.getKey());
+                    for (String column : names.resolve(entry.getValue())) {
+                        appender.append(column);
+                    }
+                    appender.endRow();
+                }
+            }
+        }
     }
 
     /**
@@ -266,27 +399,24 @@ public class Helpers {
      * one pass where the server path's staging takes two. What a failed run leaves under the
      * library's name is of no use, and the next run clears it like any other stale output.
      */
-    static void writeLibraryTsv(String parquet, String tsv, HashMap<String, String> protToGene,
-                                Connection conn) throws SQLException, IOException {
+    static void writeLibraryTsv(String parquet, String tsv, Connection conn) throws SQLException {
         try (Statement stmt = conn.createStatement()) {
-            loadMapping(conn, stmt, protToGene);
-            final Path library = Paths.get(tsv).toAbsolutePath();
-            stmt.execute(libraryCopy(stmt, parquet, library, true));
+            stmt.execute(libraryCopy(stmt, parquet, Paths.get(tsv).toAbsolutePath(), true));
         }
     }
 
     /**
-     * Appends {@code parquet} to the library {@code tsv} - the server path.
+     * Appends {@code parquet} to the library {@code tsv} - the server path, whose library is named
+     * from {@link #NAMES} when {@link #loadNames} filled it on {@code conn}.
      *
      * <p>The server predicts one job of 500000 peptides at a time, and each downloaded chunk joins
      * the one library as it arrives. COPY cannot append, so the chunk is staged first - beside the
      * library (see {@link #chunkOf}), never in {@code java.io.tmpdir} - then appended and removed.
      * The first chunk's staging carries the header; the later ones join under it.
      */
-    static void convertParquetToLibraryTsv(String parquet, String tsv, HashMap<String, String> protToGene,
-                                           Connection conn) throws SQLException, IOException {
+    static void convertParquetToLibraryTsv(String parquet, String tsv, Connection conn)
+            throws SQLException, IOException {
         try (Statement stmt = conn.createStatement()) {
-            loadMapping(conn, stmt, protToGene);
             final Path library = Paths.get(tsv).toAbsolutePath();
             final Path chunk = chunkOf(library);
             final File parquetFile = new File(parquet);
@@ -313,91 +443,20 @@ public class Helpers {
         }
     }
 
-    /** Loads the protein-to-gene map into the connection's mapping table, once per connection. */
-    private static void loadMapping(Connection conn, Statement stmt, HashMap<String, String> protToGene)
-            throws SQLException {
-        stmt.execute("CREATE TABLE IF NOT EXISTS mapping (key VARCHAR, value VARCHAR)");
-
-        try (ResultSet check = stmt.executeQuery("SELECT COUNT(*) FROM mapping")) {
-            check.next();
-            if (check.getLong(1) == 0) {
-                conn.setAutoCommit(false);
-                try (PreparedStatement pstmt = conn.prepareStatement("INSERT INTO mapping VALUES (?, ?)")) {
-                    int count = 0;
-                    for (Map.Entry<String, String> entry : protToGene.entrySet()) {
-                        pstmt.setString(1, entry.getKey());
-                        pstmt.setString(2, entry.getValue());
-                        pstmt.addBatch();
-                        if (++count % 10000 == 0) pstmt.executeBatch();
-                    }
-                    pstmt.executeBatch();
-                }
-                conn.commit();
-                conn.setAutoCommit(true);
-                stmt.execute("CREATE INDEX IF NOT EXISTS mapping_idx ON mapping(key)");
-            }
-        }
-    }
-
     /**
-     * The COPY that writes {@code parquet}'s rows to {@code target} as library.tsv rows, each gene
-     * column looked up from the mapping table. The header, when asked for, is the select list's own
-     * names, so it cannot fall out of step with the columns. USE_TMP_FILE false: DuckDB otherwise
-     * writes a tmp_<name> sibling and renames it whenever the target already exists, as a stale
-     * chunk does.
+     * The COPY that writes {@code parquet}'s rows to {@code target} as library.tsv rows, in
+     * {@link #LIBRARY_SCHEMA} ({@link #librarySelect}). The header, when asked for, is the select
+     * list's own names, so it cannot fall out of step with the columns. USE_TMP_FILE false: DuckDB
+     * otherwise writes a tmp_<name> sibling and renames it whenever the target already exists, as a
+     * stale chunk does.
      */
     private static String libraryCopy(Statement stmt, String parquet, Path target, boolean header)
             throws SQLException {
-        // Fetch column names from parquet
-        try (ResultSet rs = stmt.executeQuery(
-                String.format("SELECT * FROM read_parquet('%s') LIMIT 1", parquet.replace("'", "''")))) {
-
-            ResultSetMetaData meta = rs.getMetaData();
-            int colCount = meta.getColumnCount();
-
-            //Only FragCast returns a protein group; the server has no such column, and then there
-            //is no group to name genes for. Whether this library has one falls out of building
-            //the select, so it is not looked for twice.
-            final String groupKey = accessionsOfGroup();
-            boolean hasGroup = false;
-
-            //Each gene column follows the protein column it names, and is derived here rather than
-            //kept from the predictor: a predictor reads its gene off the protein header, which
-            //gives the entry mnemonic and not the gene. Both come from the FASTA instead.
-            StringBuilder select = new StringBuilder();
-            for (int i = 1; i <= colCount; i++) {
-                String col = meta.getColumnName(i);
-                if (AVERAGE_EXPERIMENTAL_RT.equals(col)) {
-                    select.append("COALESCE(CAST(p.").append(col).append(" AS VARCHAR), '') AS ").append(col);
-                } else {
-                    select.append("p.").append(col);
-                }
-                if (PROTEIN_ID.equals(col)) {
-                    select.append(", COALESCE(m.value, p.").append(PROTEIN_ID).append(") AS GeneName");
-                } else if (ALL_MAPPED_PROTEINS.equals(col)) {
-                    hasGroup = true;
-                    select.append(", COALESCE(g.value, ").append(groupKey).append(") AS AllMappedGenes");
-                }
-                if (i != colCount) select.append(", ");
-            }
-
-            //The group's genes are looked up under the group's own key, which the map holds
-            //alongside the per-protein ones - the accessions in the order the predictor was
-            //given them, which is the order it wrote AllMappedProteins in.
-            String groupJoin = hasGroup ? " LEFT JOIN mapping g ON g.key = " + groupKey : "";
-            return String.format(
-                    "COPY (" +
-                            "SELECT %s " +
-                            "FROM read_parquet('%s') p " +
-                            "LEFT JOIN mapping m ON p.ProteinId = m.key%s" +
-                            ") TO '%s' (FORMAT CSV, DELIMITER '\t', HEADER %s, USE_TMP_FILE false);",
-                    select,
-                    parquet.replace("'", "''"),
-                    groupJoin,
-                    target.toString().replace("\\", "/").replace("'", "''"),
-                    header
-            );
-        }
+        final Map<String, String> columns = columnTypes(stmt, parquet);
+        final boolean named = named(stmt, columns);
+        return "COPY (SELECT " + librarySelect(columns, named, true) + libraryFrom(parquet, named) +
+                ") TO '" + sqlPath(target.toString()) + "' (FORMAT CSV, DELIMITER '\t', HEADER " + header +
+                ", USE_TMP_FILE false);";
     }
 
     /**
@@ -599,130 +658,6 @@ public class Helpers {
         }
     }
 
-    /**
-     * Map each peptide list's protein labels to gene labels, so no semicolon parsing is needed later.
-     *
-     * <p>The list is read as Parquet or as delimited text, by extension. The server path always has
-     * Parquet; the local one writes its peptides as TSV for FragCast to read, and that file carries
-     * the same {@code proteins} column, so it is the same question asked of a different container.
-     */
-    public static HashMap<String, String> mapProteinsListToGenes(String peptideListPath, HashMap<String, String> protToGene) {
-        HashMap<String, String> finalMap = new HashMap<>();
-
-        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
-             Statement stmt = conn.createStatement()) {
-
-            String lower = peptideListPath.toLowerCase();
-            //The delimiter is named rather than sniffed. A peptide list's protein column is full of
-            //pipes, and on a short list a sniffer has more of those to go on than it has delimiters -
-            //it then reads 'sp|P1|A_HUMAN' as three columns, and the run dies on "Referenced column
-            //proteins not found". Only small jobs are affected, which is the worst size to fail at:
-            //nothing about a 5-peptide list suggests it should behave differently from a 50000-peptide
-            //one. The extension already says which delimiter it is.
-            String reader = (lower.endsWith(".parquet") || lower.endsWith(".pq"))
-                    ? "read_parquet('%s')"
-                    : "read_csv('%s', header=true, auto_detect=true, delim='"
-                        + (lower.endsWith(".csv") ? "," : "\\t") + "')";
-            String query = String.format("SELECT proteins FROM " + reader,
-                    peptideListPath.replace("'", "''"));
-
-            try (ResultSet rs = stmt.executeQuery(query)) {
-                while (rs.next()) {
-                    //normalised for the same reason the writers normalise: this map is keyed by the
-                    //protein label the predictor was given, so reading the column by a different rule
-                    //than the writers would key it on something the library never contains
-                    String proteins = ProteinLabels.normalize(rs.getString("proteins"));
-                    if (proteins.isEmpty()) {
-                        continue;
-                    }
-
-                    String[] shorthandProtein_gene = transformProteins(proteins, protToGene);
-                    finalMap.put(shorthandProtein_gene[0], shorthandProtein_gene[1]);
-                    addEachProtein(finalMap, shorthandProtein_gene[0], shorthandProtein_gene[1]);
-                }
-            }
-        } catch (SQLException e) {
-            throw new RuntimeException(e);
-        }
-        return finalMap;
-    }
-
-    /**
-     * Key a shared peptide's group by each of its proteins as well as by the group as a whole.
-     *
-     * <p>The group entry alone answers only the question the AlphaPeptDeep server asks. FragCast
-     * names a library's {@code ProteinId} after the FIRST protein of the group, so the librarytsv
-     * join sees {@code P1} where the map held {@code P1;P2}, misses, and a gene name silently
-     * degrades to the accession it was supposed to replace. Every protein of the group is keyed, not
-     * only the first, so the join does not depend on which one a predictor puts first.
-     *
-     * <p>The two strings are built in lockstep by {@link #transformProteins}, so their parts pair up
-     * by position; a length that disagrees means something was not built that way, and is left alone
-     * rather than paired up wrongly. A protein the list also carries on its own keeps that entry -
-     * {@code putIfAbsent} never displaces one, and the standalone row's own {@code put} overwrites
-     * whenever it is read - so nothing a group implies can outrank what a peptide states directly.
-     */
-    private static void addEachProtein(HashMap<String, String> finalMap, String shorthand, String genes) {
-        if (!shorthand.contains(";")) {
-            return;
-        }
-        String[] ids = shorthand.split(";");
-        String[] geneNames = genes.split(";");
-        if (ids.length != geneNames.length) {
-            return;
-        }
-        for (int i = 0; i < ids.length; i++) {
-            finalMap.putIfAbsent(ids[i], geneNames[i]);
-        }
-    }
-
-    /**
-     * A peptide's protein labels as the pair {shorthand accessions, gene names}, ';'-joined.
-     *
-     * <p>One protein and several are the same code deliberately. They used to be two branches, and
-     * the branches drifted: only the several-protein one carried the decoy prefix over, so a peptide
-     * sitting in a single decoy was keyed - and named - as though it were the target that decoy was
-     * reversed from. Both predictors label a decoy by prefixing the accession they read out of its
-     * header, so that key is one nothing in a library ever matches. Splitting on ';' yields one
-     * element when there is no ';', which makes the two cases the same question.
-     */
-    private static String[] transformProteins(String proteins, HashMap<String, String> protToGene) {
-        StringBuilder shorthandProteins = new StringBuilder();
-        StringBuilder result = new StringBuilder();
-        String[] labels = proteins.split(";");
-        for (int i = 0; i < labels.length; i++) {
-            if (i > 0) {
-                shorthandProteins.append(";");
-                result.append(";");
-            }
-            String label = labels[i].trim();
-            String key = extractFromPipeSplit(label);
-            //The prefix sits on the database token (rev_sp|P1|A_HUMAN), so an accession read out of
-            //the header has lost it and has to have it put back. Only then: a label with nothing to
-            //extract is returned whole, prefix included, and prefixing that again gives rev_rev_P1.
-            String marker = !key.equals(label) && !Constants.decoyPrefix.isEmpty()
-                    && label.startsWith(Constants.decoyPrefix)
-                    ? Constants.decoyPrefix
-                    : "";
-            String gene = protToGene.get(key);
-            shorthandProteins.append(marker).append(key);
-            //A protein the FASTA does not name, or names with no gene, answers with its own accession
-            //- the label is still right, it just says no more than the accession did.
-            result.append(marker).append(gene == null || gene.isEmpty() ? key : gene);
-        }
-        return new String[]{shorthandProteins.toString(), result.toString()};
-    }
-
-    public static String extractFromPipeSplit(String value) {
-        if (value.contains("|")) {
-            String[] parts = value.split("\\|");
-            if (parts.length >= 2) {
-                return parts[1];
-            }
-        }
-        // If no pipe or not enough parts, return original value
-        return value;
-    }
 
     /**
      * Write FragPipe's custom-modification string - {@code ;}-separated entries, each

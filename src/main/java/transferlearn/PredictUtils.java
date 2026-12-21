@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 
@@ -284,7 +285,7 @@ public class PredictUtils {
     }
 
     public static String downloadAndProcess(String jobId, String url, String outputFormat, String outputDir, String basename,
-                                            HashMap<String, String> protMap, EndJob endJob,
+                                            EndJob endJob,
                                             String totalPredFilePath, Connection conn, boolean verbose)
             throws IOException, InterruptedException, SQLException {
 
@@ -367,13 +368,16 @@ public class PredictUtils {
             String downloadPath = downloadFile.getAbsolutePath();
             if (outputFormat.equals("librarytsv")) {
                 String tsvPath = downloadPath.replace(".parquet", ".tsv");
-                convertParquetToLibraryTsv(downloadPath, totalPredFilePath, protMap, conn);
+                convertParquetToLibraryTsv(downloadPath, totalPredFilePath, conn);
                 // Delete input parquet now that we're done reading it
                 new File(downloadPath).delete();
 
                 Print.printInfo("File downloaded to: " + tsvPath);
                 return tsvPath;
             } else {
+                if (outputFormat.equals("parquet")) {
+                    FragCastPredictor.toLibrarySchema(downloadFile, Collections.emptyMap(), conn);
+                }
                 Print.printInfo("File downloaded to: " + downloadPath);
                 return downloadPath;
             }

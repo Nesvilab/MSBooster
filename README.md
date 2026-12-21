@@ -392,8 +392,14 @@ java -cp MSBooster.jar transferlearn.FragCastPredictor --paramsList msbooster_pa
 ```
 
 The peptides come from `--peptide-list-to-predict`, or from this run's own pin files when that flag
-is absent. `--output-format` takes `parquet` or `librarytsv`; `librarytsv` needs `--fasta`, which is
-where gene names come from - neither backend returns them. `--model` is optional,
+is absent. `--output-format` takes `parquet` or `librarytsv`; `librarytsv` needs `--fasta`. The
+library's `ProteinId`, `GeneName`, `AllMappedProteins` and `AllMappedGenes` are named from each
+protein's full header in `--fasta`, by the rules Philosopher names `psm.tsv`'s proteins and genes by,
+plus one of its own: any `x|ACC|NAME` first word is read as UniProt's. A protein whose header names no
+gene is named by its Protein ID, and a decoy the FASTA lacks by its target, with the decoy prefix
+added. FragCast names its library itself and is handed `--fasta` for it; the prediction server's
+library, whose ProteinId is each protein's second `|` field and which names no gene, is renamed from
+the proteins it was sent. Without `--fasta`, each protein is named from its label alone. `--model` is optional,
 and without it the pretrained weights predict. `--min-charge`/`--max-charge` expand only those
 peptide-list rows that do not already name a charge. `--min-precursor-mz`/`--max-precursor-mz` (each
 optional, no limit by default) leave out every precursor of the peptide list whose m/z is outside the
@@ -456,8 +462,8 @@ The file is read before anything is predicted, so a bad one stops the run at onc
 which costs one more pass over a Parquet library the server returned, and over each of its shards
 when they are not merged. A library.tsv or MGF has no footer, and `--meta` is then ignored with a log
 line; `transferlearn.FragCastPredictor`'s library.tsv is written beside the Parquet library FragCast
-predicted, which records it. `--fasta` is only where the gene names of a library.tsv come from: it is
-not passed to FragCast, and what the footer says about the FASTA comes from the meta file.
+predicted, which records it. What the footer says about the FASTA comes from the meta file, not from
+`--fasta`.
 
 MSBooster writes a footer with DuckDB - always for `transferlearn.Predictor`, and for
 `transferlearn.FragCastPredictor` when a library from an older FragCast has to be converted - and

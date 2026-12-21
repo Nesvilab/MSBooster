@@ -527,8 +527,8 @@ public class FragCastPredictorTest {
 
     @Test
     public void handsTheProteinsStraightToFragCast() throws Exception {
-        // FragCast fills ProteinId, GeneName, AllMappedProteins and Proteotypic from this column, so
-        // passing it is the whole of the protein annotation. It also has to survive the peptide being
+        // FragCast fills ProteinId, GeneName, AllMappedProteins, AllMappedGenes and Proteotypic from
+        // this column and the FASTA's headers, so passing it is the whole of the protein annotation. It also has to survive the peptide being
         // one whose sequence FragCast rewrites: it drops the non-standard residues B/J/O/U/X/Z from
         // PeptideSequence, so anything that labelled the library afterwards by matching on that
         // sequence would miss exactly the selenocysteine peptides this covers.
@@ -565,47 +565,17 @@ public class FragCastPredictorTest {
         assertEquals(1, rows.size());
         assertEquals("sp|P1|A_HUMAN;sp|P2|B_HUMAN", rows.get(0)[2]);
     }
-    // Without --peptide-list the peptides come from this job's pin files, and the only file
-    // carrying their proteins is the TSV written for FragCast. Reading it as Parquet - as the
-    // server path can, because its own generated input is Parquet - fails after the whole
-    // prediction has already been paid for.
-    @Test
-    public void theProteinsOfAPinDerivedRunAreReadFromTheFragCastInput() throws Exception {
-        File list = tmp.resolve("spectraRT.tsv").toFile();
-        Files.write(list.toPath(), String.join(System.lineSeparator(),
-                "peptide	charge	proteins",
-                "KWFSQHNHLK	2	sp|O75747|P3C2G_HUMAN;",
-                "PEPTIDEK	2	sp|P12345|TEST_HUMAN").getBytes(StandardCharsets.UTF_8));
-
-        HashMap<String, String> protToGene = new HashMap<>();
-        protToGene.put("O75747", "PIK3C2G");
-        protToGene.put("P12345", "TEST");
-
-        HashMap<String, String> mapped = Helpers.mapProteinsListToGenes(list.getAbsolutePath(), protToGene);
-        assertEquals("PIK3C2G", mapped.get("O75747"), "a TSV peptide list produced no gene label");
-        assertEquals("TEST", mapped.get("P12345"));
-    }
 
     // --- the library the converter reads, whichever predictor wrote it ----------------------
 
     /**
-     * The schema everything downstream reads: the AlphaPeptDeep server's own columns, in the types
-     * its writer gives them - the ion mobility a float, which is what the server writes whenever it
-     * predicts one, and the only type FragDIA takes one in - plus the two only FragCast can fill. Those two sit where the
-     * experimental library FragSpecLib writes puts them - after FragmentLossType, before Proteotypic -
-     * so a predicted library and an experimental one line up column for column. The experimental
-     * retention time is a float, as FragSpecLib writes its measured one; a predicted library's is null.
+     * The schema everything downstream reads: the 19 columns of FragSpecLib's library, so a predicted
+     * library and an experimental one line up column for column, in the AlphaPeptDeep server's types -
+     * the ion mobility a float, which is what the server writes whenever it predicts one, and the only
+     * type FragDIA takes one in. The experimental retention time is a float, as FragSpecLib writes its
+     * measured one; a predicted library's is null.
      */
-    private static final String[][] LIBRARY_SCHEMA = {
-            {"PrecursorMz", "FLOAT"}, {"ProductMz", "FLOAT"}, {"Annotation", "VARCHAR"},
-            {"ProteinId", "VARCHAR"}, {"PeptideSequence", "VARCHAR"},
-            {"ModifiedPeptideSequence", "VARCHAR"}, {"PrecursorCharge", "SMALLINT"},
-            {"LibraryIntensity", "FLOAT"}, {"NormalizedRetentionTime", "FLOAT"},
-            {"PrecursorIonMobility", "FLOAT"}, {"FragmentType", "VARCHAR"},
-            {"FragmentCharge", "SMALLINT"}, {"FragmentSeriesNumber", "SMALLINT"},
-            {"FragmentLossType", "VARCHAR"},
-            {"AverageExperimentalRetentionTime", "FLOAT"}, {"AllMappedProteins", "VARCHAR"},
-            {"Proteotypic", "SMALLINT"}};
+    private static final String[][] LIBRARY_SCHEMA = Helpers.LIBRARY_SCHEMA;
 
     private static final String AVERAGE_EXPERIMENTAL_RT = "AverageExperimentalRetentionTime";
 
@@ -640,9 +610,9 @@ public class FragCastPredictorTest {
     }
 
     /**
-     * A copy of fragcast_lib_narrow.parquet: a real build-library output, in the 17 columns of the
-     * schema, from the FragCast before AverageExperimentalRetentionTime became a float - it holds the
-     * text "" there.
+     * A copy of fragcast_lib_narrow.parquet: a real build-library output, in the 17 columns a FragCast
+     * wrote before it named genes, from the one before AverageExperimentalRetentionTime became a float -
+     * it holds the text "" there.
      */
     private File olderFragCastLibrary() throws Exception {
         File copy = tmp.resolve("narrow.parquet").toFile();
@@ -680,8 +650,7 @@ public class FragCastPredictorTest {
         File out = tmp.resolve("in_the_schema.parquet").toFile();
         try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
              Statement stmt = conn.createStatement();
-             java.sql.ResultSet rs = stmt.executeQuery("SELECT * REPLACE (CAST(NULL AS FLOAT) AS " +
-                     AVERAGE_EXPERIMENTAL_RT + ") FROM read_parquet('" +
+             java.sql.ResultSet rs = stmt.executeQuery("SELECT " + inTheSchema() + " FROM read_parquet('" +
                      olderFragCastLibrary().getAbsolutePath().replace("\\", "/") + "')");
              ParquetWriter<Object[]> writer = ParquetWriter.writeFile(schema, out, (row, values) -> {
                  for (int i = 0; i < LIBRARY_SCHEMA.length; i++) {
@@ -702,7 +671,33 @@ public class FragCastPredictorTest {
         return out;
     }
 
-    /** A copy of the committed real FragCast library, which carries FragCast's own 19 columns. */
+    /**
+     * The older FragCast library's rows as a select list in the schema: no experimental retention
+     * time, and each peptide's leading protein for its gene columns.
+     */
+    private static String inTheSchema() {
+        List<String> select = new ArrayList<>();
+        for (String[] column : LIBRARY_SCHEMA) {
+            switch (column[0]) {
+                case AVERAGE_EXPERIMENTAL_RT:
+                    select.add("CAST(NULL AS FLOAT) AS " + column[0]);
+                    break;
+                case "GeneName":
+                case "AllMappedGenes":
+                    select.add("ProteinId AS " + column[0]);
+                    break;
+                default:
+                    select.add(column[0]);
+                    break;
+            }
+        }
+        return String.join(", ", select);
+    }
+
+    /**
+     * A copy of the committed real FragCast library, from a FragCast that wrote gene columns before it
+     * wrote the schema: its 19 columns, in wider types.
+     */
     private File fragCastLibrary() throws Exception {
         File copy = tmp.resolve("lib.parquet").toFile();
         Files.copy(new File("src/test/resources/fragcast_lib.parquet").toPath(), copy.toPath());
@@ -715,8 +710,7 @@ public class FragCastPredictorTest {
              java.sql.ResultSet rs = stmt.executeQuery(
                      "SELECT * FROM read_parquet('" + lib.getAbsolutePath().replace("\\", "/") + "') LIMIT 0")) {
             java.sql.ResultSetMetaData m = rs.getMetaData();
-            assertEquals(LIBRARY_SCHEMA.length, m.getColumnCount(),
-                    "the gene columns go, the group columns stay");
+            assertEquals(LIBRARY_SCHEMA.length, m.getColumnCount(), "the 19 columns of FragSpecLib's library");
             for (int i = 0; i < LIBRARY_SCHEMA.length; i++) {
                 assertEquals(LIBRARY_SCHEMA[i][0], m.getColumnName(i + 1), "column " + (i + 1));
                 assertEquals(LIBRARY_SCHEMA[i][1], m.getColumnTypeName(i + 1),
@@ -772,10 +766,10 @@ public class FragCastPredictorTest {
         assertFalse(new File(lib.getAbsolutePath() + ".apd.parquet").exists());
     }
 
-    // The FragCast before this one wrote AverageExperimentalRetentionTime as the text "", so its
-    // library - a real build-library output - is not the schema any more and is converted. DuckDB
-    // refuses to cast '' to a float, so the empty text has to become null rather than fail the run;
-    // nothing else about the library changes.
+    // An older FragCast wrote AverageExperimentalRetentionTime as the text "", so its library - a
+    // real build-library output - is not the schema and is converted. DuckDB refuses to cast '' to a
+    // float, so the empty text has to become null rather than fail the run. It names no gene, so each
+    // gene column is its Protein ID; nothing else about the library changes.
     @Test
     public void anOlderFragCastsEmptyTextRetentionTimeBecomesNull() throws Exception {
         File original = olderFragCastLibrary();
@@ -786,15 +780,18 @@ public class FragCastPredictorTest {
 
         assertLibrarySchema(lib);
         assertEquals(rowCount(original), rowCount(lib));
-        String others = "SELECT * EXCLUDE (" + AVERAGE_EXPERIMENTAL_RT + ") FROM read_parquet('%s')";
+        String others = "SELECT * EXCLUDE (" + AVERAGE_EXPERIMENTAL_RT + "%s) FROM read_parquet('%s')";
         try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
              Statement stmt = conn.createStatement();
              java.sql.ResultSet rs = stmt.executeQuery("SELECT " +
                      "(SELECT COUNT(" + AVERAGE_EXPERIMENTAL_RT + ") FROM read_parquet('" + path(lib) + "')) AS kept, " +
-                     "(SELECT COUNT(*) FROM (" + String.format(others, path(original)) + " EXCEPT ALL " +
-                     String.format(others, path(lib)) + ")) AS changed")) {
+                     "(SELECT COUNT(*) FROM read_parquet('" + path(lib) + "') WHERE GeneName IS DISTINCT FROM " +
+                     "ProteinId OR AllMappedGenes IS DISTINCT FROM ProteinId) AS genes, " +
+                     "(SELECT COUNT(*) FROM (" + String.format(others, "", path(original)) + " EXCEPT ALL " +
+                     String.format(others, ", GeneName, AllMappedGenes", path(lib)) + ")) AS changed")) {
             rs.next();
             assertEquals(0, rs.getLong("kept"), "a predicted library has no experimental retention time");
+            assertEquals(0, rs.getLong("genes"), "a gene column is not the Protein ID");
             assertEquals(0, rs.getLong("changed"), "another column changed in the conversion");
         }
     }
@@ -865,17 +862,26 @@ public class FragCastPredictorTest {
     }
 
     // FragCast is handed the meta file exactly as this command line named it, and reads it itself;
-    // nothing when none was named, so its command line is the one it always had. The FASTA the gene
-    // names come from is never passed on: what the footer says of it is in the meta file.
+    // nothing when none was named, so its command line is the one it always had.
     @Test
     public void fragCastIsHandedTheMetaFileAsGiven() throws Exception {
         MetaFile trypsin = strictTrypsin("C:\\fasta\\human.fasta");
         assertEquals(Arrays.asList("--meta", tmp.resolve("fragcast.meta").toFile().getAbsolutePath()),
-                FragCastPredictor.libraryArgs(trypsin, new PrecursorMzRange()));
+                FragCastPredictor.libraryArgs(trypsin, new PrecursorMzRange(), ""));
 
         MetaFile none = new MetaFile();
         none.read();
-        assertTrue(FragCastPredictor.libraryArgs(none, new PrecursorMzRange()).isEmpty());
+        assertTrue(FragCastPredictor.libraryArgs(none, new PrecursorMzRange(), "").isEmpty());
+    }
+
+    // FragCast names the library's proteins and genes from the FASTA's full headers, so it is handed
+    // the FASTA whenever this command line names one, after the meta file and the m/z range.
+    @Test
+    public void fragCastIsHandedTheFastaToNameProteinsFrom() throws Exception {
+        MetaFile trypsin = strictTrypsin("C:\\fasta\\human.fasta");
+        assertEquals(Arrays.asList("--meta", tmp.resolve("fragcast.meta").toFile().getAbsolutePath(),
+                        "--max-precursor-mz", "1200", "--fasta", "C:\\fasta\\human.fasta"),
+                FragCastPredictor.libraryArgs(trypsin, mzRange(null, "1200"), "C:\\fasta\\human.fasta"));
     }
 
     // The range goes to FragCast too, after the meta file and as the command line gave it, so FragCast's
@@ -885,13 +891,13 @@ public class FragCastPredictorTest {
         MetaFile none = new MetaFile();
         none.read();
         assertEquals(Arrays.asList("--min-precursor-mz", "300", "--max-precursor-mz", "1800.5"),
-                FragCastPredictor.libraryArgs(none, mzRange("300", "1800.5")));
+                FragCastPredictor.libraryArgs(none, mzRange("300", "1800.5"), ""));
         assertEquals(Arrays.asList("--max-precursor-mz", "1200"),
-                FragCastPredictor.libraryArgs(none, mzRange(null, "1200")));
+                FragCastPredictor.libraryArgs(none, mzRange(null, "1200"), ""));
         MetaFile trypsin = strictTrypsin("C:\\fasta\\human.fasta");
         assertEquals(Arrays.asList("--meta", tmp.resolve("fragcast.meta").toFile().getAbsolutePath(),
                         "--min-precursor-mz", "300"),
-                FragCastPredictor.libraryArgs(trypsin, mzRange("300", null)));
+                FragCastPredictor.libraryArgs(trypsin, mzRange("300", null), ""));
     }
 
     private static String path(File file) {
@@ -904,11 +910,12 @@ public class FragCastPredictorTest {
     @Test
     public void aColumnTooManyOrTooFewIsNotTheSchema() throws Exception {
         String narrow = new File("src/test/resources/fragcast_lib_narrow.parquet").getAbsolutePath().replace("\\", "/");
+        String schema = path(inTheSchemaFromAnotherWriter());
         File extra = tmp.resolve("extra.parquet").toFile();
         File shortOne = tmp.resolve("short.parquet").toFile();
         try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
              Statement stmt = conn.createStatement()) {
-            stmt.execute("COPY (SELECT *, 'x' AS GeneName FROM read_parquet('" + narrow + "')) TO '" +
+            stmt.execute("COPY (SELECT *, 'x' AS Extra FROM read_parquet('" + schema + "')) TO '" +
                     extra.getAbsolutePath().replace("\\", "/") + "' (FORMAT PARQUET)");
             stmt.execute("COPY (SELECT * EXCLUDE (Proteotypic) FROM read_parquet('" + narrow + "')) TO '" +
                     shortOne.getAbsolutePath().replace("\\", "/") + "' (FORMAT PARQUET)");
@@ -936,7 +943,7 @@ public class FragCastPredictorTest {
         }
         try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
              Statement stmt = conn.createStatement()) {
-            //the schema's 17 columns by name, still as the doubles and ints an older FragCast wrote
+            //the schema's 19 columns by name, still as the doubles and ints an older FragCast wrote
             stmt.execute("COPY (SELECT " + String.join(", ", names) + " FROM read_parquet('" +
                     fragCastLibrary().getAbsolutePath().replace("\\", "/") + "')) TO '" +
                     wide.getAbsolutePath().replace("\\", "/") + "' (FORMAT PARQUET)");

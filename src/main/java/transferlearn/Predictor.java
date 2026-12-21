@@ -2,7 +2,6 @@ package transferlearn;
 
 import allconstants.Constants;
 import peptideptmformatting.PTMhandler;
-import readers.datareaders.FastaReader;
 import utils.Print;
 
 import java.io.*;
@@ -14,7 +13,6 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 
@@ -36,7 +34,7 @@ public class Predictor {
                 "--min-charge <int> max-charge <int> " + PrecursorMzRange.USAGE + " " +
                 "--output-format <'parquet' or 'mgf' or 'librarytsv'> " +
                 "--fasta <fasta> " + MetaFile.USAGE);
-        Print.printError("--fasta <fasta>: required for librarytsv output, whose gene names come from it.");
+        Print.printError("--fasta <fasta>: required for librarytsv output; the library's protein and gene names come from it.");
         Print.printError(PrecursorMzRange.MIN_FLAG + ", " + PrecursorMzRange.MAX_FLAG + ": with " +
                 "--peptide-list-to-predict, predict only the precursors inside this m/z range (both ends " +
                 "included; each optional, no limit by default).");
@@ -299,20 +297,6 @@ public class Predictor {
             endJobs[i] = endJob;
         }
 
-        //read fasta if needed
-        FastaReader fastaReader = new FastaReader(fasta);
-        HashMap<String, String> protMap = new HashMap<>();
-        if (outputFormat.equals("librarytsv")) {
-            Print.printInfo("Reading FASTA file");
-            fastaReader.mapProtToGene();
-
-            if (! peptideList.isEmpty()) {
-                protMap = mapProteinsListToGenes(peptideList, fastaReader.protToGene);
-            } else {
-                protMap = mapProteinsListToGenes(inputFiles[0].getAbsolutePath(), fastaReader.protToGene);
-            }
-        }
-
         String downloadExtension = "";
         switch (outputFormat) {
             case "librarytsv":
@@ -351,9 +335,17 @@ public class Predictor {
             verbose = false;
         }
         try (Connection conn = DriverManager.getConnection("jdbc:duckdb:")) {
+            //the server's library names each peptide's proteins by their second '|' field and names no
+            //gene; name them as FragCast's build-library does, from the inputs' protein labels
+            if (!outputFormat.equals("mgf")) {
+                if (!fasta.isEmpty()) {
+                    Print.printInfo("Reading FASTA file");
+                }
+                loadNames(conn, inputFiles, fasta);
+            }
             for (int i = 0; i < inputFiles.length; i++) {
                 String subFilePath = PredictUtils.downloadAndProcess(jobIds[i], url, outputFormat, outputDir,
-                        basename + i, protMap, endJobs[i], totalFilePath, conn, verbose);
+                        basename + i, endJobs[i], totalFilePath, conn, verbose);
                 subFilePaths[i] = subFilePath;
                 Print.printInfo("Downloaded file " + (i + 1) + " of " + inputFiles.length);
 

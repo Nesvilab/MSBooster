@@ -27,13 +27,10 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 
-import static transferlearn.Helpers.extractFromPipeSplit;
-
 //only interested in unique target peptides
 public class FastaReader {
     HashMap<String, ProteinEntry> protToPep = new HashMap<>();
     String fasta;
-    public HashMap<String, String> protToGene = new HashMap<>();
 
     private String[] getHeaderProtein(BufferedReader reader) throws IOException {
         String header = reader.readLine();
@@ -63,24 +60,6 @@ public class FastaReader {
         this.fasta = fasta;
     }
 
-    public void mapProtToGene() throws IOException {
-        BufferedReader reader;
-        reader = new BufferedReader(new FileReader(fasta));
-        String[] sArray = getHeaderProtein(reader);
-        String header = sArray[0];
-        while (header != null) {
-            header = header.substring(1);
-            String[] headerSplit = header.split(" ", 2);
-            String protName = headerSplit[0];
-            protName = extractFromPipeSplit(protName);
-            ProteinHeaderParser.ProteinRecord pr = ProteinHeaderParser.processHeader(header, Constants.decoyPrefix);
-            protToGene.put(protName, pr.geneName);
-
-            sArray = getHeaderProtein(reader);
-            header = sArray[0];
-        }
-    }
-
     public void digest() {
         //load fasta
         BufferedReader reader;
@@ -97,7 +76,6 @@ public class FastaReader {
                 if (protID.startsWith(">")) { //compare and store the bare label, as everywhere else
                     protID = protID.substring(1);
                 }
-                protToGene.put(protID, headerSplit[1]);
 
                 if (!protID.startsWith(Constants.decoyPrefix)) {
                     //split by whatever is digestion rules

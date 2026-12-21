@@ -27,12 +27,14 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -47,132 +49,127 @@ import peptideptmformatting.CustomMods;
 import peptideptmformatting.PTMhandler;
 import testutils.PtmTables;
 
-// The gene map answers two different lookups, and only one of them asks about a whole protein
-// group: the librarytsv join matches ProteinId, which the server writes as the whole group and
-// FragCast as the FIRST protein of the group. A map holding group keys alone misses FragCast's, and
-// a gene name degrades to the accession it was meant to replace.
+// A predicted library names its proteins and genes as Philosopher names psm.tsv's, from the FASTA's
+// full headers. FragCast's build-library writes the four columns itself. The AlphaPeptDeep server's
+// library names a peptide's proteins by their second '|' field and names no gene, so it is named here
+// instead, from the proteins of the files the server was sent (Helpers.loadNames).
 public class HelpersTest {
-    /** A peptide list in the form both predictors' inputs take: a proteins column, one row each. */
-    private static File peptideList(Path dir, String... proteins) throws Exception {
-        StringBuilder sb = new StringBuilder("peptide,proteins,is_decoy\n");
-        for (int i = 0; i < proteins.length; i++) {
-            sb.append("PEPTIDE").append((char) ('A' + i)).append("K,").append(proteins[i]).append(",false\n");
+    /** Two proteins with a gene, one without, one of an unknown three-field database, and a nuORF. */
+    private static String fasta(Path dir) throws IOException {
+        Path fasta = dir.resolve("db.fasta");
+        Files.write(fasta, (">sp|P1|A_HUMAN Protein A OS=Homo sapiens OX=9606 GN=GENEA PE=1 SV=1\nPEPTIDEK\n" +
+                ">sp|P2|B_HUMAN Protein B OS=Homo sapiens OX=9606 GN=GENEB PE=1 SV=1\nPEPTIDEK\n" +
+                ">sp|P3|C_HUMAN Protein C OS=Homo sapiens OX=9606 PE=1 SV=1\nPEPTIDEK\n" +
+                ">xx|P4|D_HUMAN Protein D OS=Homo sapiens OX=9606 GN=GENED PE=1 SV=1\nPEPTIDEK\n" +
+                ">nuORF_7 chr1:100-200 uORF\nPEPTIDEK\n").getBytes(StandardCharsets.UTF_8));
+        return fasta.toString();
+    }
+
+    /** A Parquet file written from {@code select}. */
+    private static File parquet(Path dir, String name, String select) throws Exception {
+        File parquet = dir.resolve(name).toFile();
+        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
+             Statement stmt = conn.createStatement()) {
+            stmt.execute("COPY (" + select + ") TO '" + parquet.getAbsolutePath().replace("\\", "/") +
+                    "' (FORMAT PARQUET)");
         }
-        File file = dir.resolve("peptides.csv").toFile();
-        Files.write(file.toPath(), sb.toString().getBytes(StandardCharsets.UTF_8));
-        return file;
+        return parquet;
     }
 
-    private static HashMap<String, String> fasta(String... protGenePairs) {
-        HashMap<String, String> protToGene = new HashMap<>();
-        for (int i = 0; i < protGenePairs.length; i += 2) {
-            protToGene.put(protGenePairs[i], protGenePairs[i + 1]);
+    /** Pairs as {@code VALUES} rows, each with its position: ('a', 'b', 0), ('c', 'd', 1). */
+    private static String values(String... pairs) {
+        List<String> rows = new ArrayList<>();
+        for (int i = 0; i < pairs.length; i += 2) {
+            rows.add("('" + pairs[i] + "', '" + pairs[i + 1] + "', " + i / 2 + ")");
         }
-        return protToGene;
+        return String.join(", ", rows);
     }
 
-    // The histone case from a real run: every peptide of the group is shared, so no row ever names
-    // P1 on its own and the only key was P1;P2. FragCast's ProteinId is P1, which matched nothing.
-    @Test
-    public void everyProteinOfASharedGroupIsAKeyOfItsOwn(@TempDir Path dir) throws Exception {
-        HashMap<String, String> map = Helpers.mapProteinsListToGenes(
-                peptideList(dir, "sp|P1|A_HUMAN;sp|P2|B_HUMAN").getAbsolutePath(),
-                fasta("P1", "GENEA", "P2", "GENEB"));
-
-        assertEquals("GENEA", map.get("P1"), "FragCast names ProteinId after the first protein only");
-        assertEquals("GENEB", map.get("P2"), "every protein of the group is a key, not only the first");
-        assertEquals("GENEA;GENEB", map.get("P1;P2"), "the server writes the whole group as ProteinId");
+    /** A file the server is sent, as far as naming reads it: each peptide's sequence and proteins. */
+    private static File serverInput(Path dir, String name, String... sequenceThenProteins) throws Exception {
+        return parquet(dir, name, "SELECT sequence, proteins FROM (VALUES " + values(sequenceThenProteins) +
+                ") t(sequence, proteins, i) ORDER BY i");
     }
 
-    // A peptide in one protein is the plain case and must keep answering as it always did.
-    @Test
-    public void aProteotypicPeptideStillMapsItsOneProtein(@TempDir Path dir) throws Exception {
-        HashMap<String, String> map = Helpers.mapProteinsListToGenes(
-                peptideList(dir, "sp|P1|A_HUMAN").getAbsolutePath(), fasta("P1", "GENEA"));
-
-        assertEquals("GENEA", map.get("P1"));
-        assertEquals(1, map.size(), "a single protein is not also a group: " + map);
+    /** What {@link Helpers#loadNames} names each sequence of one input: its four protein columns. */
+    private static Map<String, List<String>> namesOf(Path dir, String fasta, String... sequenceThenProteins)
+            throws Exception {
+        Map<String, List<String>> out = new HashMap<>();
+        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:")) {
+            Helpers.loadNames(conn, new File[]{serverInput(dir, "input.parquet", sequenceThenProteins)}, fasta);
+            try (Statement stmt = conn.createStatement();
+                 ResultSet rs = stmt.executeQuery("SELECT * FROM " + Helpers.NAMES)) {
+                while (rs.next()) {
+                    out.put(rs.getString(1), Arrays.asList(rs.getString(2), rs.getString(3), rs.getString(4),
+                            rs.getString(5)));
+                }
+            }
+        }
+        return out;
     }
 
-    // What a peptide states directly outranks what a group implies, whichever order they are read in.
+    // A shared peptide is named by its leading protein, and its genes are every protein's.
     @Test
-    public void aStandaloneProteinOutranksTheGroupsThatContainIt(@TempDir Path dir) throws Exception {
-        for (String[] order : Arrays.asList(
-                new String[] {"sp|P1|A_HUMAN", "sp|P1|A_HUMAN;sp|P2|B_HUMAN"},
-                new String[] {"sp|P1|A_HUMAN;sp|P2|B_HUMAN", "sp|P1|A_HUMAN"})) {
-            HashMap<String, String> map = Helpers.mapProteinsListToGenes(
-                    peptideList(dir, order).getAbsolutePath(), fasta("P1", "GENEA", "P2", "GENEB"));
-            assertEquals("GENEA", map.get("P1"), "read in the order " + Arrays.toString(order));
+    public void aSharedPeptideIsNamedByItsLeadingProteinAndEveryGene(@TempDir Path dir) throws Exception {
+        assertEquals(Arrays.asList("P1", "GENEA", GROUP, "GENEA;GENEB"),
+                namesOf(dir, fasta(dir), "PEPTIDEK", GROUP).get("PEPTIDEK"));
+    }
+
+    // MSFragger's pin ends every protein list with a ';', which is not a second protein.
+    @Test
+    public void aPinsTerminatedProteinListIsOneProtein(@TempDir Path dir) throws Exception {
+        assertEquals(Arrays.asList("P1", "GENEA", "sp|P1|A_HUMAN", "GENEA"),
+                namesOf(dir, fasta(dir), "PEPTIDEK", "sp|P1|A_HUMAN;").get("PEPTIDEK"));
+    }
+
+    // Every protein has a gene: its own, else its Protein ID, else - a header Philosopher reads no
+    // Protein ID from but the whole header - its first word.
+    @Test
+    public void aProteinWithNoGeneIsNamedByItsProteinId(@TempDir Path dir) throws Exception {
+        Map<String, List<String>> names = namesOf(dir, fasta(dir),
+                "PEPTIDEK", "sp|P3|C_HUMAN", "SAMPLERK", "nuORF_7");
+        assertEquals(Arrays.asList("P3", "P3", "sp|P3|C_HUMAN", "P3"), names.get("PEPTIDEK"));
+        assertEquals(Arrays.asList("nuORF_7 chr1:100-200 uORF", "nuORF_7", "nuORF_7", "nuORF_7"),
+                names.get("SAMPLERK"));
+    }
+
+    // Any x|x|x first word is read as UniProt's, whatever its database token.
+    @Test
+    public void everyThreeFieldHeaderIsReadAsUniProts(@TempDir Path dir) throws Exception {
+        assertEquals(Arrays.asList("P4", "GENED", "xx|P4|D_HUMAN", "GENED"),
+                namesOf(dir, fasta(dir), "PEPTIDEK", "xx|P4|D_HUMAN").get("PEPTIDEK"));
+    }
+
+    // A decoy the FASTA lacks is named from its target's header, and its names carry its prefix.
+    @Test
+    public void aDecoyIsNamedFromItsTargetWithItsPrefix(@TempDir Path dir) throws Exception {
+        assertEquals(Arrays.asList("rev_P1", "rev_GENEA", "rev_sp|P1|A_HUMAN;sp|P2|B_HUMAN", "rev_GENEA;GENEB"),
+                namesOf(dir, fasta(dir), "PEPTIDEK", "rev_sp|P1|A_HUMAN;sp|P2|B_HUMAN").get("PEPTIDEK"));
+    }
+
+    // Without a FASTA, a label is all there is to name a protein from, and it holds no gene.
+    @Test
+    public void withoutAFastaEachProteinIsNamedFromItsLabel(@TempDir Path dir) throws Exception {
+        assertEquals(Arrays.asList("P1", "P1", GROUP, "P1;P2"),
+                namesOf(dir, "", "PEPTIDEK", GROUP).get("PEPTIDEK"));
+    }
+
+    // The server is sent its peptides in files of 500000, and a library's chunk may hold any of them.
+    @Test
+    public void thePeptidesOfEveryFileTheServerWasSentAreNamed(@TempDir Path dir) throws Exception {
+        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:")) {
+            Helpers.loadNames(conn, new File[]{serverInput(dir, "0.parquet", "PEPTIDEK", "sp|P1|A_HUMAN"),
+                    serverInput(dir, "1.parquet", "SAMPLERK", "sp|P2|B_HUMAN")}, fasta(dir));
+            try (Statement stmt = conn.createStatement();
+                 ResultSet rs = stmt.executeQuery("SELECT string_agg(GeneName, ',' ORDER BY sequence) FROM " +
+                         Helpers.NAMES)) {
+                rs.next();
+                assertEquals("GENEA,GENEB", rs.getString(1));
+            }
         }
     }
 
-    // A protein the FASTA does not name keeps answering with its accession, as it did before - the
-    // point is that the lookup now finds an entry at all, not that it invents a gene.
-    @Test
-    public void aProteinMissingFromTheFastaAnswersWithItsAccession(@TempDir Path dir) throws Exception {
-        HashMap<String, String> map = Helpers.mapProteinsListToGenes(
-                peptideList(dir, "sp|P1|A_HUMAN;sp|P9|UNKNOWN_HUMAN").getAbsolutePath(),
-                fasta("P1", "GENEA"));
-
-        assertEquals("GENEA", map.get("P1"));
-        assertEquals("P9", map.get("P9"));
-    }
-
-    // Both predictors label a decoy by prefixing the accession they read out of its header, so the
-    // map has to be keyed that way or every decoy's gene degrades to the accession. A peptide sitting
-    // in ONE decoy is the case a group's own handling never reaches.
-    @Test
-    public void aDecoyOnItsOwnIsKeyedAndNamedLikeOneInAGroup(@TempDir Path dir) throws Exception {
-        HashMap<String, String> alone = Helpers.mapProteinsListToGenes(
-                peptideList(dir, "rev_sp|P1|A_HUMAN").getAbsolutePath(), fasta("P1", "GENEA"));
-        assertEquals("rev_GENEA", alone.get("rev_P1"));
-
-        HashMap<String, String> grouped = Helpers.mapProteinsListToGenes(
-                peptideList(dir, "rev_sp|P1|A_HUMAN;sp|P2|B_HUMAN").getAbsolutePath(),
-                fasta("P1", "GENEA", "P2", "GENEB"));
-        assertEquals(alone.get("rev_P1"), grouped.get("rev_P1"),
-                "one protein and a group of one protein must answer the same way");
-    }
-
-    // A label with no database token is already its own accession, prefix and all. Putting the prefix
-    // back on it gives rev_rev_P1 - a key nothing matches, which is the very failure the prefix
-    // handling exists to prevent. FASTAs without pipes in their headers are the ones at risk.
-    @Test
-    public void aDecoyLabelWithNoDatabaseTokenIsNotPrefixedTwice(@TempDir Path dir) throws Exception {
-        HashMap<String, String> map = Helpers.mapProteinsListToGenes(
-                peptideList(dir, "rev_P1").getAbsolutePath(), fasta("P1", "GENEA"));
-
-        assertEquals(new HashSet<>(Arrays.asList("rev_P1")), map.keySet());
-        assertEquals("rev_P1", map.get("rev_P1"));
-    }
-
-    // A decoy the FASTA does not name answers with its prefixed accession, never with the target's.
-    @Test
-    public void aDecoyMissingFromTheFastaKeepsItsPrefix(@TempDir Path dir) throws Exception {
-        HashMap<String, String> map = Helpers.mapProteinsListToGenes(
-                peptideList(dir, "rev_sp|P9|UNKNOWN_HUMAN").getAbsolutePath(), fasta("P1", "GENEA"));
-        assertEquals("rev_P9", map.get("rev_P9"));
-    }
-
-    // The list FragCast is given is a TSV whose protein column is full of pipes, and a short one
-    // gives a delimiter sniffer more pipes than tabs to go on. Guessing '|' makes the whole run die
-    // on "Referenced column proteins not found" - and only for small jobs, which is the worst
-    // possible size to fail at. The extension already says what the delimiter is.
-    @Test
-    public void aShortPeptideListIsReadAtTheDelimiterItsNameImplies(@TempDir Path dir) throws Exception {
-        File tsv = dir.resolve("peptides.tsv").toFile();
-        Files.write(tsv.toPath(), ("peptide\tcharge\tproteins\n"
-                + "PEPTIDEK\t2\trev_sp|P1|A_HUMAN\n"
-                + "SAMPLERK\t2\tsp|P1|A_HUMAN\n"
-                + "ANOTHERR\t2\trev_sp|P2|B_HUMAN;sp|P3|C_HUMAN\n").getBytes(StandardCharsets.UTF_8));
-
-        HashMap<String, String> map = Helpers.mapProteinsListToGenes(
-                tsv.getAbsolutePath(), fasta("P1", "GENEA"));
-
-        assertEquals("GENEA", map.get("P1"));
-    }
-
-    // --- the written library.tsv --------------------------------------------------------------
+    // --- the written library ------------------------------------------------------------------
 
     /** The 19 columns FragSpecLib writes, in its order - what a predicted library must line up with. */
     private static final String FRAGSPECLIB_HEADER = String.join("\t",
@@ -182,101 +179,167 @@ public class HelpersTest {
             "FragmentSeriesNumber", "FragmentLossType", "AverageExperimentalRetentionTime",
             "AllMappedProteins", "AllMappedGenes", "Proteotypic");
 
+    /** The proteins of the shared peptide most of these tests predict. */
+    private static final String GROUP = "sp|P1|A_HUMAN;sp|P2|B_HUMAN";
+
+    /** The columns every library row here shares: one y6 fragment of a doubly charged precursor. */
+    private static final String FRAGMENT =
+            "CAST(464.73 AS FLOAT) AS PrecursorMz, CAST(702.36 AS FLOAT) AS ProductMz, 'y6^1' AS Annotation, " +
+            "CAST(2 AS SMALLINT) AS PrecursorCharge, CAST(10000 AS FLOAT) AS LibraryIntensity, " +
+            "CAST(-17.75 AS FLOAT) AS NormalizedRetentionTime, CAST(0.7984 AS FLOAT) AS PrecursorIonMobility, " +
+            "'y' AS FragmentType, CAST(1 AS SMALLINT) AS FragmentCharge, " +
+            "CAST(6 AS SMALLINT) AS FragmentSeriesNumber, '' AS FragmentLossType, " +
+            "CAST(0 AS SMALLINT) AS Proteotypic";
+
     /**
-     * One library row in the schema {@code FragCastPredictor.toLibrarySchema} leaves behind, or the
-     * server's own when {@code group} is null - the difference being the two columns only FragCast
-     * fills.
+     * The server's library: its 15 columns, a row per peptide in the order given, each peptide's
+     * proteins named as the server names them (P1;P2).
      */
-    private static File library(Path dir, String proteinId, String group) throws Exception {
-        return library(dir, group == null ? "server.parquet" : "fragcast.parquet", proteinId, group);
-    }
-
-    private static File library(Path dir, String name, String proteinId, String group) throws Exception {
-        return library(dir, name, proteinId, group, "CAST(NULL AS FLOAT)");
+    private static File serverLibrary(Path dir, String name, String... sequenceThenProteinId) throws Exception {
+        return parquet(dir, name, "SELECT " + FRAGMENT + ", ProteinId, PeptideSequence, " +
+                "PeptideSequence AS ModifiedPeptideSequence FROM (VALUES " + values(sequenceThenProteinId) +
+                ") t(PeptideSequence, ProteinId, i) ORDER BY i");
     }
 
     /**
-     * As above, with the experimental retention time a FragCast library holds given outright: the
-     * float column of nulls FragCast writes now, or the text {@code ''} it wrote before.
+     * FragCast's library of PEPTIDEK, in GROUP: its 19 columns, the experimental retention time given
+     * outright - the float column of nulls FragCast writes now, or the text {@code ''} it wrote before.
      */
-    private static File library(Path dir, String name, String proteinId, String group,
-                                String averageExperimentalRt) throws Exception {
-        File parquet = dir.resolve(name).toFile();
-        String extra = group == null ? ""
-                : averageExperimentalRt + " AS AverageExperimentalRetentionTime, '" + group + "' AS AllMappedProteins, ";
-        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
-             Statement stmt = conn.createStatement()) {
-            stmt.execute("COPY (SELECT " +
-                    "CAST(464.73 AS FLOAT) AS PrecursorMz, CAST(702.36 AS FLOAT) AS ProductMz, " +
-                    "'y6^1' AS Annotation, '" + proteinId + "' AS ProteinId, " +
-                    "'PEPTIDEK' AS PeptideSequence, 'PEPTIDEK' AS ModifiedPeptideSequence, " +
-                    "CAST(2 AS SMALLINT) AS PrecursorCharge, CAST(10000 AS FLOAT) AS LibraryIntensity, " +
-                    "CAST(-17.75 AS FLOAT) AS NormalizedRetentionTime, " +
-                    "CAST(0.7984 AS FLOAT) AS PrecursorIonMobility, 'y' AS FragmentType, " +
-                    "CAST(1 AS SMALLINT) AS FragmentCharge, CAST(6 AS SMALLINT) AS FragmentSeriesNumber, " +
-                    "'' AS FragmentLossType, " + extra +
-                    "CAST(0 AS SMALLINT) AS Proteotypic) TO '" +
-                    parquet.getAbsolutePath().replace("\\", "/") + "' (FORMAT PARQUET)");
-        }
-        return parquet;
+    private static File fragCastLibrary(Path dir, String name, String averageExperimentalRt) throws Exception {
+        return parquet(dir, name, "SELECT " + FRAGMENT + ", 'P1' AS ProteinId, 'GENEA' AS GeneName, " +
+                "'PEPTIDEK' AS PeptideSequence, 'PEPTIDEK' AS ModifiedPeptideSequence, " + averageExperimentalRt +
+                " AS AverageExperimentalRetentionTime, '" + GROUP + "' AS AllMappedProteins, " +
+                "'GENEA;GENEB' AS AllMappedGenes");
     }
 
-    /** Each fixture through the path that produces it: FragCast's writer, or the server's appender. */
-    private static String[] writeAndRead(Path dir, File parquet, HashMap<String, String> map,
-                                         List<String> header) throws Exception {
-        String tsv = dir.resolve(parquet.getName() + ".tsv").toString();
-        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:")) {
-            if (parquet.getName().startsWith("server")) {
-                Helpers.convertParquetToLibraryTsv(parquet.getAbsolutePath(), tsv, map, conn);
-            } else {
-                Helpers.writeLibraryTsv(parquet.getAbsolutePath(), tsv, map, conn);
-            }
-        }
-        List<String> lines = Files.readAllLines(Paths.get(tsv), StandardCharsets.UTF_8);
-        header.add(lines.get(0));
-        return lines.get(1).split("\t", -1);
+    private static File fragCastLibrary(Path dir) throws Exception {
+        return fragCastLibrary(dir, "fragcast.parquet", "CAST(NULL AS FLOAT)");
     }
 
-    // A FragCast library must line up with the experimental one column for column, and both of its
-    // gene columns must hold GENES: FragCast reads its own off the protein header, so it would write
-    // the entry mnemonics A;B where the genes are GENEA;GENEB.
+    /** A connection whose {@link Helpers#NAMES} names each sequence as its proteins in {@code fasta}. */
+    private static Connection named(Path dir, String fasta, String... sequenceThenProteins) throws Exception {
+        Connection conn = DriverManager.getConnection("jdbc:duckdb:");
+        Helpers.loadNames(conn, new File[]{serverInput(dir, "input.parquet", sequenceThenProteins)}, fasta);
+        return conn;
+    }
+
+    private static List<String[]> rows(Path tsv) throws IOException {
+        List<String[]> rows = new ArrayList<>();
+        for (String line : Files.readAllLines(tsv, StandardCharsets.UTF_8)) {
+            rows.add(line.split("\t", -1));
+        }
+        return rows;
+    }
+
+    // The server's library comes out in the 19 columns of FragSpecLib's, named as FragCast names its
+    // own: P1;P2 becomes the leading protein, its gene, the group, and every gene of it.
     @Test
-    public void aFragCastLibraryKeepsItsGroupAndGetsRealGeneNames(@TempDir Path dir) throws Exception {
-        String group = "sp|P1|A_HUMAN;sp|P2|B_HUMAN";
-        HashMap<String, String> map = Helpers.mapProteinsListToGenes(
-                peptideList(dir, group).getAbsolutePath(), fasta("P1", "GENEA", "P2", "GENEB"));
-
-        List<String> header = new ArrayList<>();
-        String[] row = writeAndRead(dir, library(dir, "P1", group), map, header);
-
-        assertEquals(FRAGSPECLIB_HEADER, header.get(0));
+    public void aServerLibraryIsNamedAsFragCastNamesItsOwn(@TempDir Path dir) throws Exception {
+        Path tsv = dir.resolve("library.tsv");
+        try (Connection conn = named(dir, fasta(dir), "PEPTIDEK", GROUP)) {
+            Helpers.convertParquetToLibraryTsv(serverLibrary(dir, "server.parquet", "PEPTIDEK", "P1;P2")
+                    .getAbsolutePath(), tsv.toString(), conn);
+        }
+        List<String[]> rows = rows(tsv);
+        assertEquals(FRAGSPECLIB_HEADER, String.join("\t", rows.get(0)));
+        String[] row = rows.get(1);
         assertEquals(19, row.length);
-        assertEquals("P1", row[3], "ProteinId names the leading protein, as FragSpecLib's does");
+        assertEquals("P1", row[3]);
         assertEquals("GENEA", row[4]);
-        assertEquals(group, row[16], "the group is the only place a shared peptide's other proteins live");
+        assertEquals("\"\"", row[15], "a predicted library has no experimental retention time");
+        assertEquals(GROUP, row[16]);
         assertEquals("GENEA;GENEB", row[17]);
         assertEquals("0", row[18]);
     }
 
-    // The same through a library FragCast itself wrote in the 17 columns (a real build-library output,
-    // fragcast_lib_narrow.parquet), which reaches this converter without having been rewritten
-    // first. It carries no gene columns of its own, so each gene column must appear exactly once -
-    // a file that still had FragCast's two would come out with GeneName twice - and every row has to
-    // line up with the 19-column header.
+    // The Parquet library is converted the same way, into the 19 typed columns FragCast writes.
     @Test
-    public void aLibraryFragCastWroteInTheSchemaConvertsStraightToTheTsv(@TempDir Path dir) throws Exception {
+    public void aServerParquetIsNamedInTheLibrarySchema(@TempDir Path dir) throws Exception {
+        File parquet = serverLibrary(dir, "server.parquet", "PEPTIDEK", "P1;P2");
+        try (Connection conn = named(dir, fasta(dir), "PEPTIDEK", GROUP)) {
+            FragCastPredictor.toLibrarySchema(parquet, new HashMap<>(), conn);
+        }
+        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:")) {
+            try (Statement stmt = conn.createStatement()) {
+                Map<String, String> columns = Helpers.columnTypes(stmt, parquet.getAbsolutePath());
+                Map<String, String> expected = new LinkedHashMap<>();
+                for (String[] column : Helpers.LIBRARY_SCHEMA) {
+                    expected.put(column[0], column[1]);
+                }
+                assertEquals(expected, columns);
+                try (ResultSet rs = stmt.executeQuery("SELECT ProteinId, GeneName, AllMappedProteins, " +
+                        "AllMappedGenes FROM read_parquet('" + parquet.getAbsolutePath().replace("\\", "/") + "')")) {
+                    rs.next();
+                    assertEquals(Arrays.asList("P1", "GENEA", GROUP, "GENEA;GENEB"), Arrays.asList(
+                            rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4)));
+                }
+            }
+        }
+    }
+
+    // A library's fragments of one precursor are read in a row, so naming them - a join, which
+    // keeps no order of its own - must leave every row where it was.
+    @Test
+    public void namingKeepsTheLibrarysRowOrder(@TempDir Path dir) throws Exception {
+        String[] peptides = new String[400];
+        String[] proteins = new String[400];
+        for (int i = 0; i < 200; i++) {
+            String sequence = "PEPTIDE" + Integer.toString(i * 7919 % 200, 26).toUpperCase() + "K";
+            peptides[2 * i] = proteins[2 * i] = sequence;
+            peptides[2 * i + 1] = "P" + i;
+            proteins[2 * i + 1] = "sp|P" + i + "|X_HUMAN";
+        }
+        Path tsv = dir.resolve("library.tsv");
+        try (Connection conn = named(dir, "", proteins)) {
+            Helpers.convertParquetToLibraryTsv(serverLibrary(dir, "server.parquet", peptides).getAbsolutePath(),
+                    tsv.toString(), conn);
+        }
+        List<String[]> rows = rows(tsv);
+        for (int i = 0; i < 200; i++) {
+            assertEquals(peptides[2 * i], rows.get(i + 1)[5], "row " + i);
+            assertEquals("sp|P" + i + "|X_HUMAN", rows.get(i + 1)[16], "row " + i);
+        }
+    }
+
+    // A peptide the server predicted but no input named keeps the server's ProteinId in all four.
+    @Test
+    public void aPeptideNoInputNamedKeepsItsProteinId(@TempDir Path dir) throws Exception {
+        Path tsv = dir.resolve("library.tsv");
+        try (Connection conn = named(dir, fasta(dir), "PEPTIDEK", GROUP)) {
+            Helpers.convertParquetToLibraryTsv(serverLibrary(dir, "server.parquet", "SAMPLERK", "P9")
+                    .getAbsolutePath(), tsv.toString(), conn);
+        }
+        String[] row = rows(tsv).get(1);
+        assertEquals(Arrays.asList("P9", "P9", "P9", "P9"), Arrays.asList(row[3], row[4], row[16], row[17]));
+    }
+
+    // FragCast names its library itself, and nothing here renames it - not even on a connection that
+    // holds names for its peptides.
+    @Test
+    public void aFragCastLibraryKeepsTheNamesFragCastGaveIt(@TempDir Path dir) throws Exception {
+        Path tsv = dir.resolve("library.tsv");
+        try (Connection conn = named(dir, fasta(dir), "PEPTIDEK", "sp|P3|C_HUMAN")) {
+            Helpers.writeLibraryTsv(fragCastLibrary(dir).getAbsolutePath(), tsv.toString(), conn);
+        }
+        List<String[]> rows = rows(tsv);
+        assertEquals(FRAGSPECLIB_HEADER, String.join("\t", rows.get(0)));
+        String[] row = rows.get(1);
+        assertEquals(Arrays.asList("P1", "GENEA", GROUP, "GENEA;GENEB"), Arrays.asList(row[3], row[4], row[16], row[17]));
+    }
+
+    // A library an older FragCast wrote in 17 columns (a real build-library output,
+    // fragcast_lib_narrow.parquet) names no gene, and gets its Protein ID in each gene column - once
+    // each, every row lined up with the 19-column header.
+    @Test
+    public void aLibraryAnOlderFragCastWroteConvertsStraightToTheTsv(@TempDir Path dir) throws Exception {
         File parquet = dir.resolve("narrow.parquet").toFile();
         Files.copy(new File("src/test/resources/fragcast_lib_narrow.parquet").toPath(), parquet.toPath());
-        HashMap<String, String> map = Helpers.mapProteinsListToGenes(
-                peptideList(dir, "sp|P12345|TEST_HUMAN", "sp|O75747|P3C2G_HUMAN;sp|Q7Z4L5|TT21B_HUMAN")
-                        .getAbsolutePath(),
-                fasta("P12345", "TESTGENE", "O75747", "PIK3C2G", "Q7Z4L5", "TTC21B"));
 
-        String tsv = dir.resolve("narrow.tsv").toString();
+        Path tsv = dir.resolve("narrow.tsv");
         try (Connection conn = DriverManager.getConnection("jdbc:duckdb:")) {
-            Helpers.writeLibraryTsv(parquet.getAbsolutePath(), tsv, map, conn);
+            Helpers.writeLibraryTsv(parquet.getAbsolutePath(), tsv.toString(), conn);
         }
-        List<String> lines = Files.readAllLines(Paths.get(tsv), StandardCharsets.UTF_8);
+        List<String> lines = Files.readAllLines(tsv, StandardCharsets.UTF_8);
 
         assertEquals(FRAGSPECLIB_HEADER, lines.get(0));
         assertEquals(268 + 1, lines.size(), "every row of the library, under one header");
@@ -286,10 +349,7 @@ public class HelpersTest {
             assertEquals(19, row.length, line);
             if (row[16].equals("sp|O75747|P3C2G_HUMAN;sp|Q7Z4L5|TT21B_HUMAN")) {
                 sawGroup = true;
-                assertEquals("O75747", row[3]);
-                assertEquals("PIK3C2G", row[4]);
-                //the gene, not the TT21B an entry name would give
-                assertEquals("PIK3C2G;TTC21B", row[17]);
+                assertEquals(Arrays.asList("O75747", "O75747", "O75747"), Arrays.asList(row[3], row[4], row[17]));
                 assertEquals("0", row[18]);
             }
         }
@@ -301,10 +361,8 @@ public class HelpersTest {
     // The library.tsv must not notice: byte for byte the file it always was, through either writer.
     @Test
     public void aNullRetentionTimeWritesTheTsvTheEmptyTextDid(@TempDir Path dir) throws Exception {
-        String group = "sp|P1|A_HUMAN;sp|P2|B_HUMAN";
-        HashMap<String, String> map = fasta("P1", "GENEA", "P2", "GENEB");
-        File asText = library(dir, "text.parquet", "P1", group, "''");
-        File asNull = library(dir, "null.parquet", "P1", group, "CAST(NULL AS FLOAT)");
+        File asText = fragCastLibrary(dir, "text.parquet", "''");
+        File asNull = fragCastLibrary(dir, "null.parquet", "CAST(NULL AS FLOAT)");
 
         for (boolean appended : new boolean[] {false, true}) {
             byte[][] tsvs = new byte[2][];
@@ -313,9 +371,9 @@ public class HelpersTest {
                 Path tsv = dir.resolve(libraries[i].getName() + appended + ".tsv");
                 try (Connection conn = DriverManager.getConnection("jdbc:duckdb:")) {
                     if (appended) {
-                        Helpers.convertParquetToLibraryTsv(libraries[i].getAbsolutePath(), tsv.toString(), map, conn);
+                        Helpers.convertParquetToLibraryTsv(libraries[i].getAbsolutePath(), tsv.toString(), conn);
                     } else {
-                        Helpers.writeLibraryTsv(libraries[i].getAbsolutePath(), tsv.toString(), map, conn);
+                        Helpers.writeLibraryTsv(libraries[i].getAbsolutePath(), tsv.toString(), conn);
                     }
                 }
                 tsvs[i] = Files.readAllBytes(tsv);
@@ -325,30 +383,6 @@ public class HelpersTest {
             String row = new String(tsvs[1], StandardCharsets.UTF_8).split("\n")[1];
             assertEquals("\"\"", row.split("\t", -1)[15], "the cell the TSV has always held");
         }
-    }
-
-    // A protein group the map has no entry for still answers with accessions rather than mnemonics,
-    // and never with the pipe-delimited headers.
-    @Test
-    public void anUnmappedGroupFallsBackToItsAccessions(@TempDir Path dir) throws Exception {
-        List<String> header = new ArrayList<>();
-        String[] row = writeAndRead(dir, library(dir, "P1", "sp|P1|A_HUMAN;sp|P2|B_HUMAN"),
-                new HashMap<>(), header);
-
-        assertEquals("P1;P2", row[17]);
-        assertEquals("P1", row[4], "GeneName falls back the same way it always did");
-    }
-
-    // The server returns no group column, and none may be invented for it - its library keeps the 16
-    // columns it has always had.
-    @Test
-    public void aServerLibraryGainsNoGroupColumns(@TempDir Path dir) throws Exception {
-        List<String> header = new ArrayList<>();
-        String[] row = writeAndRead(dir, library(dir, "P1", null), fasta("P1", "GENEA"), header);
-
-        assertEquals(16, row.length);
-        assertFalse(header.get(0).contains("AllMapped"), header.get(0));
-        assertEquals("GENEA", row[4]);
     }
     // --- where each path writes -------------------------------------------------------------
 
@@ -364,11 +398,10 @@ public class HelpersTest {
     // left in the folder.
     @Test
     public void aFragCastLibraryIsWrittenInOnePassWithNothingLeftBeside(@TempDir Path dir) throws Exception {
-        File parquet = library(dir, "P1", "sp|P1|A_HUMAN;sp|P2|B_HUMAN");
+        File parquet = fragCastLibrary(dir);
         Path tsv = dir.resolve("fresh.tsv");
         try (Connection conn = DriverManager.getConnection("jdbc:duckdb:")) {
-            Helpers.writeLibraryTsv(parquet.getAbsolutePath(), tsv.toString(),
-                    fasta("P1", "GENEA", "P2", "GENEB"), conn);
+            Helpers.writeLibraryTsv(parquet.getAbsolutePath(), tsv.toString(), conn);
         }
 
         List<String> lines = Files.readAllLines(tsv, StandardCharsets.UTF_8);
@@ -397,12 +430,11 @@ public class HelpersTest {
     public void aSecondChunkIsAppendedUnderTheOneHeader(@TempDir Path dir) throws Exception {
         Path tsv = dir.resolve("total.tsv");
         Files.write(Helpers.chunkOf(tsv), "half a chunk\n".getBytes(StandardCharsets.UTF_8));
-        HashMap<String, String> map = fasta("P1", "GENEA", "P2", "GENEB");
-        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:")) {
-            Helpers.convertParquetToLibraryTsv(library(dir, "first.parquet", "P1", null).getAbsolutePath(),
-                    tsv.toString(), map, conn);
-            Helpers.convertParquetToLibraryTsv(library(dir, "second.parquet", "P2", null).getAbsolutePath(),
-                    tsv.toString(), map, conn);
+        try (Connection conn = named(dir, fasta(dir), "PEPTIDEK", "sp|P1|A_HUMAN", "SAMPLERK", "sp|P2|B_HUMAN")) {
+            Helpers.convertParquetToLibraryTsv(serverLibrary(dir, "first.parquet", "PEPTIDEK", "P1")
+                    .getAbsolutePath(), tsv.toString(), conn);
+            Helpers.convertParquetToLibraryTsv(serverLibrary(dir, "second.parquet", "SAMPLERK", "P2")
+                    .getAbsolutePath(), tsv.toString(), conn);
         }
 
         List<String> lines = Files.readAllLines(tsv, StandardCharsets.UTF_8);
@@ -412,39 +444,40 @@ public class HelpersTest {
         assertEquals("P2", lines.get(2).split("\t", -1)[3]);
         assertEquals("GENEB", lines.get(2).split("\t", -1)[4]);
         assertFalse(String.join("\n", lines).contains("half a chunk"), "the stale chunk was appended");
-        assertEquals(new HashSet<>(Arrays.asList("first.parquet", "second.parquet", "total.tsv")), names(dir));
+        assertEquals(new HashSet<>(Arrays.asList("db.fasta", "input.parquet", "first.parquet", "second.parquet",
+                "total.tsv")), names(dir));
     }
 
     /**
-     * A gene map that binds but cannot be joined: the converter loads its map only into an empty
-     * mapping table, so one already holding an INTEGER key makes DuckDB fail on the first ProteinId
-     * it tries to cast - in the middle of the COPY, as a chunk is being staged.
+     * A names table that exists but cannot be joined: its sequence is an INTEGER, which DuckDB
+     * cannot compare PEPTIDEK with, so the COPY fails as a chunk is being staged.
      */
     private static Connection poisoned() throws Exception {
         Connection conn = DriverManager.getConnection("jdbc:duckdb:");
         try (Statement stmt = conn.createStatement()) {
-            stmt.execute("CREATE TABLE mapping (key INTEGER, value VARCHAR)");
-            stmt.execute("INSERT INTO mapping VALUES (1, 'GENEA')");
+            stmt.execute("CREATE TABLE " + Helpers.NAMES + " (sequence INTEGER, ProteinId VARCHAR, " +
+                    "GeneName VARCHAR, AllMappedProteins VARCHAR, AllMappedGenes VARCHAR)");
+            stmt.execute("INSERT INTO " + Helpers.NAMES + " VALUES (1, 'P2', 'GENEB', 'P2', 'GENEB')");
         }
         return conn;
     }
 
-    // A chunk whose staging fails midway is removed - whatever was under its name, since a one-row
-    // COPY may fail before it writes - and the library is left exactly as it was.
+    // A chunk whose staging fails is removed - whatever was under its name, since a one-row COPY may
+    // fail before it writes - and the library is left exactly as it was.
     @Test
     public void aChunkThatFailsMidwayIsRemovedAndTheLibraryLeftAsItWas(@TempDir Path dir) throws Exception {
         Path tsv = dir.resolve("total.tsv");
         try (Connection conn = DriverManager.getConnection("jdbc:duckdb:")) {
-            Helpers.convertParquetToLibraryTsv(library(dir, "first.parquet", "P1", null).getAbsolutePath(),
-                    tsv.toString(), fasta("P1", "GENEA"), conn);
+            Helpers.convertParquetToLibraryTsv(serverLibrary(dir, "first.parquet", "PEPTIDEK", "P1")
+                    .getAbsolutePath(), tsv.toString(), conn);
         }
         byte[] before = Files.readAllBytes(tsv);
 
-        File second = library(dir, "second.parquet", "P2", null);
+        File second = serverLibrary(dir, "second.parquet", "PEPTIDEK", "P2");
         Files.write(dir.resolve("total.tsv" + Helpers.CHUNK), "half a chunk\n".getBytes(StandardCharsets.UTF_8));
         try (Connection conn = poisoned()) {
             assertThrows(SQLException.class, () -> Helpers.convertParquetToLibraryTsv(
-                    second.getAbsolutePath(), tsv.toString(), fasta("P2", "GENEB"), conn));
+                    second.getAbsolutePath(), tsv.toString(), conn));
         }
 
         assertTrue(Arrays.equals(before, Files.readAllBytes(tsv)), "the library was touched");

@@ -24,7 +24,6 @@ import modelcallers.FragCastModelCaller;
 import modelcallers.FragCastProcess;
 import peptideptmformatting.PTMhandler;
 import peptideptmformatting.PeptideFormatter;
-import readers.datareaders.FastaReader;
 import transferlearn.fragcast.FragCastModelBundle;
 import utils.ProteinLabels;
 
@@ -40,13 +39,11 @@ import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
 import static transferlearn.Helpers.writeLibraryTsv;
-import static transferlearn.Helpers.mapProteinsListToGenes;
 import static utils.Print.printError;
 import static utils.Print.printInfo;
 
@@ -70,16 +67,16 @@ import static utils.Print.printInfo;
  * <p>Protein labels come from the input either way. A headered FragCast input may carry a
  * {@code proteins} column, so {@link #writeFragCastInput} passes the peptide list's straight through
  * and {@code PinReader.createFragCastList} carries the pin files' own, exactly as the AlphaPeptDeep
- * writer beside it does. FragCast fills {@code ProteinId}, {@code AllMappedProteins} and
- * {@code Proteotypic} from it, and nothing here labels the library afterwards. The two gene columns
- * of a library.tsv are the exception: they come from the FASTA, because a predictor can only read
- * an entry name off the protein label, and FragCast's Parquet library does not carry them at all.
+ * writer beside it does. FragCast fills {@code ProteinId}, {@code GeneName}, {@code AllMappedProteins},
+ * {@code AllMappedGenes} and {@code Proteotypic} from it, naming each protein from its header in the
+ * {@code --fasta} it is handed ({@link readers.datareaders.ProteinHeaderParser}'s rule), and nothing
+ * here labels the library afterwards.
  *
  * <p>What the library records about itself - the enzyme FragDIA digests with among it - travels in
  * its Parquet footer, as the key-value pairs of the {@code --meta} file ({@link MetaFile}). The path
  * is forwarded to FragCast's {@code build-library}, which writes the pairs into the footer, and the
  * one rewrite this side may make of the library ({@link #toLibrarySchema}) writes the same pairs.
- * {@code --fasta} is not forwarded: it is read here, for gene names, and nowhere else.
+ * {@code --fasta} is forwarded too, for the protein and gene names.
  */
 public class FragCastPredictor {
     /** Flags that belong to the server workflow, refused here rather than quietly ignored. */
@@ -95,7 +92,8 @@ public class FragCastPredictor {
                 PrecursorMzRange.USAGE + " " +
                 "--decoy-prefix <tag> --keep-decoys <0|1> --custom-mods <spec> " +
                 MetaFile.USAGE);
-        printError("--fasta <fasta>: required for librarytsv output, whose gene names come from it.");
+        printError("--fasta <fasta>: the FASTA FragCast names the library's proteins and genes from; " +
+                "required for librarytsv output.");
         printError(PrecursorMzRange.MIN_FLAG + ", " + PrecursorMzRange.MAX_FLAG + ": with " +
                 "--peptide-list-to-predict, predict only the precursors inside this m/z range (both ends " +
                 "included; each optional, no limit by default).");
@@ -330,7 +328,7 @@ public class FragCastPredictor {
         final File merged = new File(outputDir, basename + ".parquet");
         final List<String> command = FragCastModelCaller.buildLibraryCommand(
                 inputFile.getAbsolutePath(), merged.getAbsolutePath(), fast, weights,
-                libraryArgs(meta, mzRange));
+                libraryArgs(meta, mzRange, fasta));
         final FragCastProcess.Result result;
         try {
             result = FragCastModelCaller.predictLibrary(command);
@@ -352,9 +350,9 @@ public class FragCastPredictor {
         }
 
         //From here on this run takes the same code the server path runs: the library is put into the
-        //schema everything downstream reads, which is the server's plus the two columns only FragCast
-        //can fill. The converter reads whatever its input holds, so one path serves both. A library
-        //it rewrites gets the footer FragCast was asked to write, since the rewrite drops FragCast's.
+        //schema everything downstream reads, FragSpecLib's 19 columns. The converter reads whatever its
+        //input holds, so one path serves both. A library it rewrites gets the footer FragCast was asked
+        //to write, since the rewrite drops FragCast's.
         toLibrarySchema(merged, meta.footer());
 
         if (!annotated) {
@@ -362,19 +360,10 @@ public class FragCastPredictor {
             System.exit(0);
         }
 
-        //The gene names come from the FASTA, not from the predictor - neither backend returns them.
-        final FastaReader fastaReader = new FastaReader(fasta);
-        fastaReader.mapProtToGene();
-        //With --peptide-list the labels are in that file; without it the peptides came from this
-        //job's pin files, and the only place carrying their proteins is the input written for
-        //FragCast. The server path branches the same way, on its own generated input.
-        final HashMap<String, String> protMap = mapProteinsListToGenes(
-                peptideList.isEmpty() ? inputFile.getAbsolutePath() : peptideList,
-                fastaReader.protToGene);
-
+        //FragCast named the proteins and genes from the FASTA, so the library.tsv is the parquet's rows
         final String tsv = new File(outputDir, basename + ".tsv").getAbsolutePath();
         try (Connection conn = DriverManager.getConnection("jdbc:duckdb:")) {
-            writeLibraryTsv(merged.getAbsolutePath(), tsv, protMap, conn);
+            writeLibraryTsv(merged.getAbsolutePath(), tsv, conn);
         }
         printInfo("Wrote library to " + tsv + " in " + secondsSince(startTime));
         System.exit(0);
@@ -496,13 +485,17 @@ public class FragCastPredictor {
      * line gave it, which FragCast reads by the same rules {@link MetaFile} does. Then the precursor
      * m/z range, which the input already keeps to, so that FragCast's own m/z of a precursor at the
      * edge of the range cannot put it in the library outside it. Nothing of either when it was not
-     * given, so such a run hands FragCast the command line it always had. {@code --fasta} is never
-     * passed on: the gene names a {@code librarytsv} library takes from it are read here, and
-     * whatever the footer says about the FASTA comes from the meta file.
+     * given, so such a run hands FragCast the command line it always had. Last the FASTA, when there
+     * is one, which FragCast names the library's proteins and genes from; whatever the footer says
+     * about the FASTA comes from the meta file.
      */
-    static List<String> libraryArgs(MetaFile meta, PrecursorMzRange mzRange) {
+    static List<String> libraryArgs(MetaFile meta, PrecursorMzRange mzRange, String fasta) {
         final List<String> args = new ArrayList<>(meta.builderArgs());
         args.addAll(mzRange.builderArgs());
+        if (!fasta.isEmpty()) {
+            args.add("--fasta");
+            args.add(fasta);
+        }
         return args;
     }
 
@@ -617,35 +610,19 @@ public class FragCastPredictor {
     }
 
     /**
-     * Put a FragCast library into the schema everything downstream reads.
+     * Put a library into the schema everything downstream reads, {@link Helpers#LIBRARY_SCHEMA}: the 19
+     * columns of the experimental library.tsv FragSpecLib writes beside it, which are the first 19 of
+     * its library.parquet, so a predicted library and an experimental one line up column for column.
+     * {@code AllMappedProteins} is the only place the rest of a shared peptide's group survives, as
+     * {@code ProteinId} names the leading protein by convention.
      *
-     * <p>That is the schema the AlphaPeptDeep server returns, plus the two columns only FragCast can
-     * fill: {@code AverageExperimentalRetentionTime} and {@code AllMappedProteins}. Keeping them is
-     * what makes a predicted library carry the same protein-group information as the experimental one
-     * FragSpecLib writes beside it - {@code ProteinId} names the leading protein by convention, so
-     * {@code AllMappedProteins} is the only place the rest of a shared peptide's group survives.
-     * Their position matches that library too: both sit after {@code FragmentLossType} and before
-     * {@code Proteotypic}. The server path simply has fewer columns, and the converter reads whatever
-     * its input holds rather than being told which predictor produced it.
-     *
-     * <p>FragCast's two GENE columns are dropped instead, because they are not gene names: it reads
-     * them off the protein header, so {@code sp|Q7Z4L5|TT21B_HUMAN} yields the entry mnemonic
-     * {@code TT21B} where the gene is {@code TTC21B}.
-     * {@link Helpers#convertParquetToLibraryTsv} puts both back from the FASTA, which is the gene name
-     * a user asked for. Narrowing the shared columns is unrelated housekeeping: FragCast wrote them
-     * wider than the server does. The ion mobility is narrowed with the rest, to the float the
-     * server writes whenever it predicts one (it falls back to a text column only for a model with
-     * no ion mobility to give) - which is also the only type FragDIA reads an ion mobility from.
-     * {@code AverageExperimentalRetentionTime} is a float too, the type FragSpecLib writes its
-     * measured one in; a predicted library has none to give, so it holds nulls. An older FragCast
-     * wrote it as the empty text {@code ""}, and a float column that arrives as text has its empty
-     * cells read as null rather than failing the cast.
-     *
-     * <p>Wrote, because FragCast now writes this schema itself, and a library that arrives in it is
-     * left exactly as it is. The conversion is a whole pass over the file - every row read and
-     * written again, six minutes of a 192-million-row library - so it is kept only for the FragCast
-     * binaries that write anything else: their own 19 double-precision columns, or the 17 with the
-     * text {@code AverageExperimentalRetentionTime} of the FragCast before it became a float.
+     * <p>FragCast writes this schema itself, and a library that arrives in it is left exactly as it
+     * is. The conversion is a whole pass over the file - every row read and written again, six
+     * minutes of a 192-million-row library - so it is kept for the libraries in any other schema: the
+     * AlphaPeptDeep server's 15 columns, whose protein columns are named from {@link Helpers#NAMES}
+     * when {@code conn} holds it ({@link Helpers#librarySelect}), and the columns of an older FragCast,
+     * its own 19 double-precision ones or the 17 without the two gene columns. A library without a
+     * gene column and without {@link Helpers#NAMES} takes its ProteinId for each.
      *
      * <p>A library left as it is keeps the footer FragCast wrote into it from the meta file it was
      * handed (see {@link #libraryArgs}). A COPY carries no key-value metadata over, so a rewritten
@@ -661,15 +638,23 @@ public class FragCastPredictor {
      * @throws IOException  when the converted library cannot be moved over the original
      */
     static void toLibrarySchema(File parquet, Map<String, String> footer) throws SQLException, IOException {
+        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:")) {
+            toLibrarySchema(parquet, footer, conn);
+        }
+    }
+
+    /** {@link #toLibrarySchema(File, Map)} on {@code conn}, which may hold {@link Helpers#NAMES}. */
+    static void toLibrarySchema(File parquet, Map<String, String> footer, Connection conn)
+            throws SQLException, IOException {
         final File projected = new File(parquet.getAbsolutePath() + ".apd.parquet");
-        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:");
-             Statement stmt = conn.createStatement()) {
-            final Map<String, String> columns = columnTypes(stmt, parquet);
+        try (Statement stmt = conn.createStatement()) {
+            final Map<String, String> columns = Helpers.columnTypes(stmt, parquet.getAbsolutePath());
             if (inLibrarySchema(columns)) {
                 return;
             }
-            stmt.execute("COPY (SELECT " + librarySelect(columns) +
-                    " FROM read_parquet('" + sql(parquet.getAbsolutePath()) + "') " + SOURCE + ") TO '" +
+            final boolean named = Helpers.named(stmt, columns);
+            stmt.execute("COPY (SELECT " + Helpers.librarySelect(columns, named, false) +
+                    Helpers.libraryFrom(parquet.getAbsolutePath(), named) + ") TO '" +
                     sql(projected.getAbsolutePath()) + "' (FORMAT PARQUET" +
                     MetaFile.kvMetadataOption(footer) + ")");
         } catch (SQLException e) {
@@ -685,72 +670,17 @@ public class FragCastPredictor {
     }
 
     /**
-     * The library schema, column by column with its DuckDB type, in file order. One table answers
-     * both questions asked of it - is this library already in the schema, and what is it cast to when
-     * it is not - so the check can never wave through a file the conversion would have changed.
-     */
-    private static final String[][] LIBRARY_SCHEMA = {
-            {"PrecursorMz", "FLOAT"}, {"ProductMz", "FLOAT"}, {"Annotation", "VARCHAR"},
-            {"ProteinId", "VARCHAR"}, {"PeptideSequence", "VARCHAR"},
-            {"ModifiedPeptideSequence", "VARCHAR"}, {"PrecursorCharge", "SMALLINT"},
-            {"LibraryIntensity", "FLOAT"}, {"NormalizedRetentionTime", "FLOAT"},
-            {"PrecursorIonMobility", "FLOAT"}, {"FragmentType", "VARCHAR"},
-            {"FragmentCharge", "SMALLINT"}, {"FragmentSeriesNumber", "SMALLINT"},
-            {"FragmentLossType", "VARCHAR"}, {"AverageExperimentalRetentionTime", "FLOAT"},
-            {"AllMappedProteins", "VARCHAR"}, {"Proteotypic", "SMALLINT"}};
-
-    /** The alias the library is read under, so a column of it cannot be taken for a select alias. */
-    private static final String SOURCE = "lib";
-
-    /**
-     * The schema as a select list, for a library whose columns are {@code columns}. A cast to the
-     * type a column already has costs nothing. A float column that arrives as text has its empty
-     * cells read as null - DuckDB refuses to cast {@code ''} to a float, and an older FragCast wrote
-     * {@code AverageExperimentalRetentionTime} as nothing but {@code ''}; any other text still has to
-     * be a number. Each column is named through {@link #SOURCE}: unqualified, a column the file lacks
-     * would bind to the alias of the same name being defined, and DuckDB would complain of a
-     * self-reference where the truth is that the column is not there.
-     */
-    private static String librarySelect(Map<String, String> columns) {
-        final StringBuilder select = new StringBuilder();
-        for (String[] column : LIBRARY_SCHEMA) {
-            if (select.length() > 0) {
-                select.append(", ");
-            }
-            final String source = SOURCE + '.' + column[0];
-            final boolean emptyTextIsNull = column[1].equals("FLOAT") && "VARCHAR".equals(columns.get(column[0]));
-            select.append("CAST(").append(emptyTextIsNull ? "NULLIF(" + source + ", '')" : source)
-                    .append(" AS ").append(column[1]).append(") AS ").append(column[0]);
-        }
-        return select.toString();
-    }
-
-    /**
-     * The library's columns and their DuckDB types, in file order. Describing a Parquet file reads
-     * its footer and none of its rows, so asking costs milliseconds whatever the library's size.
-     */
-    private static Map<String, String> columnTypes(Statement stmt, File parquet) throws SQLException {
-        final Map<String, String> columns = new LinkedHashMap<>();
-        try (ResultSet rs = stmt.executeQuery("DESCRIBE SELECT * FROM read_parquet('" +
-                sql(parquet.getAbsolutePath()) + "')")) {
-            while (rs.next()) {
-                columns.put(rs.getString("column_name"), rs.getString("column_type"));
-            }
-        }
-        return columns;
-    }
-
-    /**
      * Whether the library's columns are already the schema's: the same names, in the same order, in
      * the same types. Anything else - a column more, a double where a float belongs - is converted.
      */
     private static boolean inLibrarySchema(Map<String, String> columns) {
-        if (columns.size() != LIBRARY_SCHEMA.length) {
+        final String[][] schema = Helpers.LIBRARY_SCHEMA;
+        if (columns.size() != schema.length) {
             return false;
         }
         int i = 0;
         for (Map.Entry<String, String> column : columns.entrySet()) {
-            if (!LIBRARY_SCHEMA[i][0].equals(column.getKey()) || !LIBRARY_SCHEMA[i][1].equals(column.getValue())) {
+            if (!schema[i][0].equals(column.getKey()) || !schema[i][1].equals(column.getValue())) {
                 return false;
             }
             i++;
